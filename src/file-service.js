@@ -1,15 +1,23 @@
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const {
+  parentPathFor,
+  resolveWorkspacePath,
+  resolveWorkspaceRoot,
+  samePath,
+} = require('./workspace-paths');
 
 class FileService {
-  constructor({ authService, config }) {
+  constructor({ authService, config, sessionManager }) {
     this.authService = authService;
     this.config = config;
+    this.sessionManager = sessionManager;
   }
 
-  listDirectory({ userId, targetPath, context }) {
-    const directoryPath = resolveInputPath(targetPath, this.config.defaultWorkdir);
+  listDirectory({ userId, sessionId, targetPath, context }) {
+    const session = this.assertSession(userId, sessionId);
+    const workspaceRoot = resolveWorkspaceRoot(session.cwd || this.config.defaultWorkdir);
+    const directoryPath = resolveWorkspacePath(targetPath, workspaceRoot);
     const stat = readStat(directoryPath);
     if (!stat.isDirectory()) {
       const error = new Error('Target path is not a directory');
@@ -39,6 +47,7 @@ class FileService {
       metadata: {
         path: directoryPath,
         entryCount: entries.length,
+        sessionId: session.id,
       },
       targetId: directoryPath,
       userId,
@@ -46,13 +55,16 @@ class FileService {
 
     return {
       currentPath: directoryPath,
-      parentPath: parentPathFor(directoryPath),
+      parentPath: parentPathFor(directoryPath, workspaceRoot),
+      rootPath: workspaceRoot,
       entries,
     };
   }
 
-  uploadFile({ userId, directoryPath, fileName, content, context }) {
-    const targetDirectory = resolveInputPath(directoryPath, this.config.defaultWorkdir);
+  uploadFile({ userId, sessionId, directoryPath, fileName, content, context }) {
+    const session = this.assertSession(userId, sessionId);
+    const workspaceRoot = resolveWorkspaceRoot(session.cwd || this.config.defaultWorkdir);
+    const targetDirectory = resolveWorkspacePath(directoryPath, workspaceRoot);
     const directoryStat = readStat(targetDirectory);
     if (!directoryStat.isDirectory()) {
       const error = new Error('Upload target must be a directory');
@@ -70,6 +82,7 @@ class FileService {
     }
 
     const targetPath = path.join(targetDirectory, safeName);
+    resolveWorkspacePath(targetPath, workspaceRoot);
     fs.writeFileSync(targetPath, content);
     const stat = fs.statSync(targetPath);
 
@@ -79,6 +92,7 @@ class FileService {
       metadata: {
         directoryPath: targetDirectory,
         fileName: safeName,
+        sessionId: session.id,
         size: stat.size,
       },
       targetId: targetPath,
@@ -95,8 +109,10 @@ class FileService {
     };
   }
 
-  getDownloadFile({ userId, targetPath, context }) {
-    const filePath = resolveInputPath(targetPath, this.config.defaultWorkdir);
+  getDownloadFile({ userId, sessionId, targetPath, context }) {
+    const session = this.assertSession(userId, sessionId);
+    const workspaceRoot = resolveWorkspaceRoot(session.cwd || this.config.defaultWorkdir);
+    const filePath = resolveWorkspacePath(targetPath, workspaceRoot);
     const stat = readStat(filePath);
     if (!stat.isFile()) {
       const error = new Error('Target path is not a file');
@@ -109,6 +125,7 @@ class FileService {
       context,
       eventType: 'file.downloaded',
       metadata: {
+        sessionId: session.id,
         size: stat.size,
       },
       targetId: filePath,
@@ -122,6 +139,87 @@ class FileService {
     };
   }
 
+  renameEntry({ userId, sessionId, targetPath, nextName, context }) {
+    const session = this.assertSession(userId, sessionId);
+    const workspaceRoot = resolveWorkspaceRoot(session.cwd || this.config.defaultWorkdir);
+    const entryPath = resolveWorkspacePath(targetPath, workspaceRoot);
+    readStat(entryPath);
+    if (samePath(entryPath, workspaceRoot)) {
+      const error = new Error('Workspace root cannot be renamed');
+      error.statusCode = 400;
+      error.code = 'FILE_RENAME_ROOT_FORBIDDEN';
+      throw error;
+    }
+
+    const safeName = sanitizeFileName(nextName);
+    if (!safeName) {
+      const error = new Error('New name is required');
+      error.statusCode = 400;
+      error.code = 'FILE_RENAME_REQUIRED';
+      throw error;
+    }
+
+    const nextPath = path.join(path.dirname(entryPath), safeName);
+    resolveWorkspacePath(nextPath, workspaceRoot);
+    if (!samePath(nextPath, entryPath) && fs.existsSync(nextPath)) {
+      const error = new Error('Target name already exists');
+      error.statusCode = 409;
+      error.code = 'FILE_RENAME_CONFLICT';
+      throw error;
+    }
+    fs.renameSync(entryPath, nextPath);
+
+    this.writeAuditLog({
+      context,
+      eventType: 'file.renamed',
+      metadata: {
+        from: entryPath,
+        sessionId: session.id,
+        to: nextPath,
+      },
+      targetId: nextPath,
+      userId,
+    });
+
+    return {
+      path: nextPath,
+    };
+  }
+
+  deleteEntry({ userId, sessionId, targetPath, context }) {
+    const session = this.assertSession(userId, sessionId);
+    const workspaceRoot = resolveWorkspaceRoot(session.cwd || this.config.defaultWorkdir);
+    const entryPath = resolveWorkspacePath(targetPath, workspaceRoot);
+    if (samePath(entryPath, workspaceRoot)) {
+      const error = new Error('Workspace root cannot be deleted');
+      error.statusCode = 400;
+      error.code = 'FILE_DELETE_ROOT_FORBIDDEN';
+      throw error;
+    }
+
+    const stat = readStat(entryPath);
+
+    if (stat.isDirectory()) {
+      fs.rmSync(entryPath, { recursive: true, force: true });
+    } else {
+      fs.unlinkSync(entryPath);
+    }
+
+    this.writeAuditLog({
+      context,
+      eventType: 'file.deleted',
+      metadata: {
+        path: entryPath,
+        sessionId: session.id,
+        type: stat.isDirectory() ? 'directory' : 'file',
+      },
+      targetId: entryPath,
+      userId,
+    });
+
+    return { ok: true };
+  }
+
   writeAuditLog({ userId, context, eventType, targetId, metadata }) {
     this.authService.writeAuditLog({
       userId,
@@ -133,19 +231,26 @@ class FileService {
       metadata,
     });
   }
-}
 
-function resolveInputPath(targetPath, fallbackPath) {
-  const candidate = String(targetPath || '').trim();
-  if (!candidate) {
-    return fallbackPath;
+  assertSession(userId, sessionId) {
+    if (!sessionId) {
+      const error = new Error('Session id is required for file mode');
+      error.statusCode = 400;
+      error.code = 'FILE_SESSION_REQUIRED';
+      throw error;
+    }
+
+    const session = this.sessionManager.assertOwnedSession(userId, sessionId);
+    const reconciled = this.sessionManager.reconcileSessionState(session);
+    if (['EXITED', 'ERROR'].includes(reconciled.status)) {
+      const error = new Error('Terminal session already ended');
+      error.statusCode = 410;
+      error.code = 'FILE_SESSION_EXITED';
+      throw error;
+    }
+
+    return reconciled;
   }
-
-  const expanded = candidate.startsWith(`~${path.sep}`) || candidate === '~'
-    ? path.join(os.homedir(), candidate.slice(1))
-    : candidate;
-
-  return path.resolve(expanded);
 }
 
 function readStat(targetPath) {
@@ -176,11 +281,6 @@ function sanitizeFileName(fileName) {
     return '';
   }
   return baseName;
-}
-
-function parentPathFor(targetPath) {
-  const parent = path.dirname(targetPath);
-  return parent === targetPath ? null : parent;
 }
 
 function compareEntries(left, right) {

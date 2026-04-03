@@ -2,17 +2,29 @@
   const state = {
     activeSessionId: null,
     configDialogResolver: null,
+    contextMenu: {
+      items: [],
+      visible: false,
+      x: 0,
+      y: 0,
+    },
+    editorWindows: new Map(),
     fileBrowser: {
       currentPath: '',
+      dockOpen: false,
       entries: [],
       loading: false,
       parentPath: null,
+      rootPath: '',
+      selectedPath: '',
+      sessionId: null,
       statusMessage: '',
       uploadBusy: false,
     },
     me: null,
     runtime: null,
     sessions: [],
+    sidebarCollapsed: false,
     tabs: new Map(),
     workspaceMode: 'terminal',
   };
@@ -24,10 +36,13 @@
     configShell: document.querySelector('#config-shell'),
     configStartupCommand: document.querySelector('#config-startup-command'),
     connectionStatus: document.querySelector('#connection-status'),
+    contextMenu: document.querySelector('#context-menu'),
     fileBrowserPanel: document.querySelector('#file-browser-panel'),
     fileBrowserStatus: document.querySelector('#file-browser-status'),
+    fileDockToggle: document.querySelector('#file-dock-toggle'),
     fileList: document.querySelector('#file-list'),
     fileModeButton: document.querySelector('#file-mode-button'),
+    filePanelClose: document.querySelector('#file-panel-close'),
     filePathForm: document.querySelector('#file-path-form'),
     filePathInput: document.querySelector('#file-path-input'),
     fileRefreshButton: document.querySelector('#file-refresh-button'),
@@ -55,9 +70,12 @@
     sessionConfigModal: document.querySelector('#session-config-modal'),
     sessionConfigTitle: document.querySelector('#session-config-title'),
     sessionList: document.querySelector('#session-list'),
+    sidebar: document.querySelector('#sidebar'),
+    sidebarToggleButton: document.querySelector('#sidebar-toggle-button'),
     tabBar: document.querySelector('#tab-bar'),
     terminalHost: document.querySelector('#terminal-host'),
     terminalModeButton: document.querySelector('#terminal-mode-button'),
+    workspaceContent: document.querySelector('#workspace-content'),
     workspaceView: document.querySelector('#workspace-view'),
   };
 
@@ -73,6 +91,12 @@
   elements.fileModeButton.addEventListener('click', () => {
     openFileMode().catch((error) => window.alert(error.message));
   });
+  elements.fileDockToggle.addEventListener('click', () => {
+    toggleFileDock().catch((error) => window.alert(error.message));
+  });
+  elements.filePanelClose.addEventListener('click', () => {
+    closeFilePanel();
+  });
   elements.filePathForm.addEventListener('submit', handleFilePathSubmit);
   elements.fileRefreshButton.addEventListener('click', () => {
     refreshFileBrowser().catch((error) => window.alert(error.message));
@@ -82,10 +106,10 @@
   });
   elements.fileUploadButton.addEventListener('click', triggerFileUpload);
   elements.fileUploadInput.addEventListener('change', (event) => {
-    handleFileUploadSelected(event).catch((error) => {
-      window.alert(error.message);
-    });
+    handleFileUploadSelected(event).catch((error) => window.alert(error.message));
   });
+  elements.fileList.addEventListener('contextmenu', handleFileListContextMenu);
+  elements.fileBrowserPanel.addEventListener('contextmenu', handleFilePanelContextMenu);
   elements.passwordCancel.addEventListener('click', closePasswordModal);
   elements.passwordCancelTop.addEventListener('click', closePasswordModal);
   elements.passwordForm.addEventListener('submit', (event) => {
@@ -104,6 +128,9 @@
     event.preventDefault();
     closeSessionConfigModal();
   });
+  elements.sidebarToggleButton.addEventListener('click', toggleSidebar);
+  document.addEventListener('click', handleDocumentClick);
+  window.addEventListener('keydown', handleWindowKeydown);
   window.addEventListener('resize', () => {
     const tab = getActiveTab();
     if (tab && state.workspaceMode === 'terminal') {
@@ -120,11 +147,13 @@
       const response = await api('/api/me');
       state.me = response.user;
       state.runtime = response.runtime;
+      hydrateWorkspacePrefs();
       showWorkspace();
       await loadSessions();
       await restoreWorkspace();
       renderWorkspaceMode();
       renderFileBrowser();
+      renderSidebarState();
     } catch (error) {
       showLogin(error.message === 'Login required' ? '' : error.message);
     }
@@ -150,21 +179,21 @@
   }
 
   async function handleLogout() {
+    for (const sessionId of [...state.editorWindows.keys()]) {
+      await closeEditorForSession(sessionId, {
+        closeWindow: true,
+        showAlert: false,
+      }).catch(() => {});
+    }
+
     for (const tab of state.tabs.values()) {
       closeTab(tab.sessionId, { preserveSession: true });
     }
 
     await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
     clearWorkspaceState();
+    resetFileBrowser();
     state.activeSessionId = null;
-    state.fileBrowser = {
-      currentPath: '',
-      entries: [],
-      loading: false,
-      parentPath: null,
-      statusMessage: '',
-      uploadBusy: false,
-    };
     state.me = null;
     state.runtime = null;
     state.sessions = [];
@@ -193,7 +222,6 @@
         method: 'POST',
         body: JSON.stringify(config),
       });
-
       await loadSessions();
       await openSession(response.session.id);
     } catch (error) {
@@ -249,6 +277,8 @@
       state.activeSessionId = null;
       persistWorkspaceState();
     }
+
+    syncFileBrowserAfterSessionChange();
   }
 
   function showLogin(errorMessage = '') {
@@ -333,6 +363,7 @@
 
           try {
             await api(`/api/sessions/${session.id}/close`, { method: 'POST' });
+            handleSessionEnded(session.id);
             closeTab(session.id, { preserveSession: false });
             await loadSessions();
           } catch (error) {
@@ -352,6 +383,7 @@
           }
 
           try {
+            handleSessionEnded(session.id);
             await api(`/api/sessions/${session.id}`, { method: 'DELETE' });
             closeTab(session.id, { preserveSession: false });
             await loadSessions();
@@ -456,6 +488,7 @@
       title: session.displayName,
       ws: null,
     };
+
     terminal.onData((data) => {
       sendTerminalInput(tab, data);
     });
@@ -467,6 +500,9 @@
 
   function activateTab(sessionId) {
     state.activeSessionId = sessionId;
+    if (state.fileBrowser.sessionId && state.fileBrowser.sessionId !== sessionId) {
+      resetFileBrowser({ preserveDock: false, preserveMessage: false });
+    }
     state.workspaceMode = 'terminal';
     persistWorkspaceState();
     renderTabs();
@@ -503,12 +539,14 @@
 
     if (!preserveSession) {
       state.sessions = state.sessions.filter((session) => session.id !== sessionId);
-      renderSessions();
     }
 
+    closeBoundFileBrowser(sessionId);
+    clearEditorWindowTracking(sessionId, { closeWindow: !preserveSession });
     persistWorkspaceState();
     renderTabs();
     renderSessions();
+    renderWorkspaceMode();
   }
 
   async function connectTab(tab) {
@@ -566,6 +604,7 @@
 
         if (message.type === 'session.exit') {
           tab.shellStatus = 'EXITED';
+          handleSessionEnded(tab.sessionId);
           updateActiveStatus();
           loadSessions().catch(() => {});
           persistWorkspaceState();
@@ -639,8 +678,12 @@
     });
 
     for (const sessionId of restorableIds) {
-      // Recreate browser-side tabs after refresh while keeping server-side tmux alive.
       await openSession(sessionId);
+    }
+
+    if (workspaceState) {
+      state.sidebarCollapsed = Boolean(workspaceState.sidebarCollapsed);
+      renderSidebarState();
     }
 
     const targetSessionId = restorableIds.includes(workspaceState?.activeSessionId)
@@ -653,9 +696,21 @@
       renderSessions();
     }
 
-    if (workspaceState?.workspaceMode === 'files') {
-      await openFileMode(workspaceState.filePath || getPreferredFilePath(), { persist: false });
+    if (!targetSessionId) {
+      state.workspaceMode = 'terminal';
+      renderWorkspaceMode();
       return;
+    }
+
+    if (workspaceState?.fileBrowser?.sessionId === targetSessionId) {
+      state.fileBrowser.dockOpen = Boolean(workspaceState.fileBrowser.dockOpen);
+      if (workspaceState.workspaceMode === 'files') {
+        await openFileMode(workspaceState.fileBrowser.currentPath || getPreferredFilePath(), { persist: false });
+        return;
+      }
+      if (state.fileBrowser.dockOpen) {
+        await bindFileBrowserToSession(targetSessionId, workspaceState.fileBrowser.currentPath || getPreferredFilePath());
+      }
     }
 
     state.workspaceMode = 'terminal';
@@ -674,6 +729,15 @@
         tab.ws = null;
       }
     }
+
+    for (const sessionId of [...state.editorWindows.keys()]) {
+      try {
+        navigator.sendBeacon(`/api/editor/sessions/${sessionId}/close`, new Blob([], { type: 'application/json' }));
+      } catch (error) {
+        // Ignore unload-time cleanup failures.
+      }
+      clearEditorWindowTracking(sessionId, { closeWindow: true });
+    }
   }
 
   function persistWorkspaceState() {
@@ -683,8 +747,14 @@
 
     window.localStorage.setItem(getWorkspaceStorageKey(), JSON.stringify({
       activeSessionId: state.activeSessionId,
-      filePath: state.fileBrowser.currentPath,
+      fileBrowser: {
+        currentPath: state.fileBrowser.currentPath,
+        dockOpen: state.fileBrowser.dockOpen,
+        rootPath: state.fileBrowser.rootPath,
+        sessionId: state.fileBrowser.sessionId,
+      },
       openSessionIds: [...state.tabs.keys()],
+      sidebarCollapsed: state.sidebarCollapsed,
       workspaceMode: state.workspaceMode,
     }));
   }
@@ -699,6 +769,14 @@
     } catch (error) {
       return null;
     }
+  }
+
+  function hydrateWorkspacePrefs() {
+    if (!state.me) {
+      return;
+    }
+    const workspaceState = readWorkspaceState();
+    state.sidebarCollapsed = Boolean(workspaceState?.sidebarCollapsed);
   }
 
   function clearWorkspaceState() {
@@ -769,56 +847,125 @@
 
   function setWorkspaceMode(mode, { persist = true } = {}) {
     state.workspaceMode = mode;
-    renderWorkspaceMode();
-    if (persist) {
-      persistWorkspaceState();
-    }
-
     if (mode === 'terminal') {
+      renderWorkspaceMode();
       const tab = getActiveTab();
       if (tab) {
         fitTerminal(tab);
         resizeTerminal(tab);
         tab.terminal.focus();
       }
-      updateActiveStatus();
+    } else {
+      renderWorkspaceMode();
     }
-  }
 
-  async function openFileMode(targetPath = getPreferredFilePath(), { persist = true } = {}) {
-    setWorkspaceMode('files', { persist: false });
-    await loadFileBrowser(targetPath);
     if (persist) {
       persistWorkspaceState();
     }
   }
 
+  async function toggleFileDock() {
+    if (state.fileBrowser.dockOpen) {
+      closeFileDock();
+      return;
+    }
+
+    const sessionId = requireActiveSessionId();
+    await bindFileBrowserToSession(sessionId);
+    state.fileBrowser.dockOpen = true;
+    state.workspaceMode = 'terminal';
+    renderWorkspaceMode();
+    persistWorkspaceState();
+  }
+
+  function closeFileDock() {
+    state.fileBrowser.dockOpen = false;
+    if (state.workspaceMode === 'terminal') {
+      renderWorkspaceMode();
+      persistWorkspaceState();
+    }
+  }
+
+  function closeFilePanel() {
+    if (state.workspaceMode === 'files') {
+      setWorkspaceMode('terminal');
+      return;
+    }
+    closeFileDock();
+  }
+
+  async function openFileMode(targetPath = '', { persist = true } = {}) {
+    const sessionId = requireActiveSessionId();
+    await bindFileBrowserToSession(sessionId, targetPath || getPreferredFilePath(sessionId));
+    state.workspaceMode = 'files';
+    renderWorkspaceMode();
+    if (persist) {
+      persistWorkspaceState();
+    }
+  }
+
+  async function bindFileBrowserToSession(sessionId, targetPath = '') {
+    const session = state.sessions.find((item) => item.id === sessionId);
+    if (!session) {
+      throw new Error('请先打开终端会话');
+    }
+
+    state.fileBrowser.sessionId = sessionId;
+    await loadFileBrowser(targetPath || session.cwd, { sessionId });
+  }
+
   function renderWorkspaceMode() {
-    elements.terminalModeButton.classList.toggle('active', state.workspaceMode === 'terminal');
-    elements.fileModeButton.classList.toggle('active', state.workspaceMode === 'files');
-    elements.terminalHost.classList.toggle('hidden', state.workspaceMode !== 'terminal');
-    elements.fileBrowserPanel.classList.toggle('hidden', state.workspaceMode !== 'files');
+    const isFileMode = state.workspaceMode === 'files';
+    const showFilePanel = isFileMode || state.fileBrowser.dockOpen;
+
+    elements.terminalModeButton.classList.toggle('active', !isFileMode);
+    elements.fileModeButton.classList.toggle('active', isFileMode);
+    elements.terminalHost.classList.toggle('hidden', isFileMode);
+    elements.fileBrowserPanel.classList.toggle('hidden', !showFilePanel);
+    elements.fileDockToggle.classList.toggle('hidden', isFileMode);
+    elements.fileBrowserPanel.classList.toggle('mode-panel', isFileMode);
+    elements.fileBrowserPanel.classList.toggle('docked-panel', !isFileMode);
+    elements.filePanelClose.textContent = isFileMode ? '返回终端' : '收起';
+    elements.fileDockToggle.textContent = state.fileBrowser.dockOpen ? '收起文件' : '展开文件';
     updateActiveStatus();
+  }
+
+  function toggleSidebar() {
+    state.sidebarCollapsed = !state.sidebarCollapsed;
+    renderSidebarState();
+    persistWorkspaceState();
+  }
+
+  function renderSidebarState() {
+    elements.workspaceView.classList.toggle('sidebar-collapsed', state.sidebarCollapsed);
+    elements.sidebarToggleButton.textContent = state.sidebarCollapsed ? '展开' : '收起';
   }
 
   async function handleFilePathSubmit(event) {
     event.preventDefault();
     const nextPath = elements.filePathInput.value.trim();
-    await loadFileBrowser(nextPath || getPreferredFilePath());
+    await loadFileBrowser(nextPath || getPreferredFilePath(requireActiveSessionId()), {
+      sessionId: requireBoundFileSessionId(),
+    });
   }
 
   async function refreshFileBrowser() {
-    await loadFileBrowser(state.fileBrowser.currentPath || getPreferredFilePath());
+    await loadFileBrowser(state.fileBrowser.currentPath || getPreferredFilePath(requireActiveSessionId()), {
+      sessionId: requireBoundFileSessionId(),
+    });
   }
 
   async function navigateToParentDirectory() {
     if (!state.fileBrowser.parentPath) {
       return;
     }
-    await loadFileBrowser(state.fileBrowser.parentPath);
+    await loadFileBrowser(state.fileBrowser.parentPath, {
+      sessionId: requireBoundFileSessionId(),
+    });
   }
 
-  async function loadFileBrowser(targetPath) {
+  async function loadFileBrowser(targetPath, { sessionId } = {}) {
+    const effectiveSessionId = sessionId || requireActiveSessionId();
     state.fileBrowser.loading = true;
     state.fileBrowser.statusMessage = '正在加载目录...';
     if (targetPath) {
@@ -828,13 +975,17 @@
 
     try {
       const params = new URLSearchParams({
-        path: targetPath || getPreferredFilePath(),
+        path: targetPath || getPreferredFilePath(effectiveSessionId),
+        sessionId: effectiveSessionId,
       });
       const response = await api(`/api/files?${params.toString()}`);
       state.fileBrowser.currentPath = response.currentPath;
-      state.fileBrowser.parentPath = response.parentPath;
       state.fileBrowser.entries = response.entries || [];
       state.fileBrowser.loading = false;
+      state.fileBrowser.parentPath = response.parentPath;
+      state.fileBrowser.rootPath = response.rootPath || '';
+      state.fileBrowser.selectedPath = '';
+      state.fileBrowser.sessionId = effectiveSessionId;
       state.fileBrowser.statusMessage = '';
       renderFileBrowser();
       persistWorkspaceState();
@@ -850,16 +1001,20 @@
 
   function renderFileBrowser() {
     elements.filePathInput.value = state.fileBrowser.currentPath || '';
+    if (!state.fileBrowser.sessionId) {
+      elements.fileBrowserStatus.textContent = '请先打开终端，再使用文件模式。';
+      elements.fileList.innerHTML = '<div class="empty-state"><p>文件模式依附于当前终端会话。</p></div>';
+      return;
+    }
+
     if (state.fileBrowser.loading) {
       elements.fileBrowserStatus.textContent = '正在加载目录...';
     } else if (state.fileBrowser.uploadBusy) {
       elements.fileBrowserStatus.textContent = state.fileBrowser.statusMessage || '正在上传文件...';
     } else if (state.fileBrowser.statusMessage) {
       elements.fileBrowserStatus.textContent = state.fileBrowser.statusMessage;
-    } else if (state.fileBrowser.currentPath) {
-      elements.fileBrowserStatus.textContent = `${state.fileBrowser.currentPath} · ${state.fileBrowser.entries.length} 项`;
     } else {
-      elements.fileBrowserStatus.textContent = '文件模式未打开。';
+      elements.fileBrowserStatus.textContent = `${state.fileBrowser.currentPath} · 根目录 ${state.fileBrowser.rootPath || '—'} · ${state.fileBrowser.entries.length} 项`;
     }
 
     elements.fileList.innerHTML = '';
@@ -875,51 +1030,220 @@
 
     for (const entry of state.fileBrowser.entries) {
       const row = document.createElement('article');
-      row.className = 'file-row';
-
-      const nameBlock = document.createElement(entry.type === 'directory' ? 'button' : 'div');
-      if (entry.type === 'directory') {
-        nameBlock.type = 'button';
-        nameBlock.className = 'file-name-button';
-        nameBlock.addEventListener('click', () => {
-          loadFileBrowser(entry.path).catch((error) => window.alert(error.message));
-        });
-      } else {
-        nameBlock.className = 'file-name-block';
-      }
-      nameBlock.innerHTML = `
-        <span class="file-name">${escapeHtml(entry.name)}</span>
-        <span class="file-kind">${entry.type === 'directory' ? '目录' : '文件'}</span>
+      row.className = `file-row${entry.type === 'directory' ? ' directory-row' : ''}${state.fileBrowser.selectedPath === entry.path ? ' selected' : ''}`;
+      row.dataset.path = entry.path;
+      row.dataset.type = entry.type;
+      row.innerHTML = `
+        <div class="file-name-cell">
+          <span class="file-icon">${entry.type === 'directory' ? '▸' : '•'}</span>
+          <div>
+            <span class="file-name">${escapeHtml(entry.name)}</span>
+          </div>
+        </div>
+        <div class="file-kind">${entry.type === 'directory' ? '文件夹' : '文件'}</div>
+        <div class="file-meta">${entry.type === 'directory' ? '—' : formatBytes(entry.size)}</div>
+        <div class="file-meta">${entry.modifiedAt ? formatDateTime(entry.modifiedAt) : '—'}</div>
       `;
 
-      const meta = document.createElement('div');
-      meta.className = 'file-meta';
-      meta.textContent = entry.type === 'directory'
-        ? (entry.modifiedAt ? `更新于 ${formatDateTime(entry.modifiedAt)}` : '目录')
-        : `${formatBytes(entry.size)} · ${entry.modifiedAt ? formatDateTime(entry.modifiedAt) : '未知时间'}`;
+      row.addEventListener('click', () => {
+        state.fileBrowser.selectedPath = entry.path;
+        renderFileBrowser();
+      });
 
-      const actions = document.createElement('div');
-      actions.className = 'file-actions';
-      if (entry.type === 'directory') {
-        const openButton = document.createElement('button');
-        openButton.type = 'button';
-        openButton.className = 'secondary';
-        openButton.textContent = '打开';
-        openButton.addEventListener('click', () => {
-          loadFileBrowser(entry.path).catch((error) => window.alert(error.message));
-        });
-        actions.append(openButton);
-      } else {
-        const downloadLink = document.createElement('a');
-        downloadLink.className = 'file-action-link';
-        downloadLink.href = `/api/files/download?${new URLSearchParams({ path: entry.path }).toString()}`;
-        downloadLink.textContent = '下载';
-        downloadLink.setAttribute('download', '');
-        actions.append(downloadLink);
+      row.addEventListener('dblclick', () => {
+        state.fileBrowser.selectedPath = entry.path;
+        if (entry.type === 'directory') {
+          loadFileBrowser(entry.path, {
+            sessionId: requireBoundFileSessionId(),
+          }).catch((error) => window.alert(error.message));
+        }
+      });
+
+      row.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        state.fileBrowser.selectedPath = entry.path;
+        renderFileBrowser();
+        showContextMenu(event.clientX, event.clientY, buildEntryContextMenuItems(entry));
+      });
+
+      elements.fileList.append(row);
+    }
+  }
+
+  function handleFileListContextMenu(event) {
+    if (event.target.closest('.file-row')) {
+      return;
+    }
+    event.preventDefault();
+    state.fileBrowser.selectedPath = '';
+    renderFileBrowser();
+    showContextMenu(event.clientX, event.clientY, buildPanelContextMenuItems());
+  }
+
+  function handleFilePanelContextMenu(event) {
+    if (event.target.closest('.file-row')) {
+      return;
+    }
+    event.preventDefault();
+    state.fileBrowser.selectedPath = '';
+    renderFileBrowser();
+    showContextMenu(event.clientX, event.clientY, buildPanelContextMenuItems());
+  }
+
+  function buildPanelContextMenuItems() {
+    return [
+      {
+        label: '刷新文件夹',
+        action: () => refreshFileBrowser().catch((error) => window.alert(error.message)),
+      },
+      {
+        label: '上一级',
+        disabled: !state.fileBrowser.parentPath,
+        action: () => navigateToParentDirectory().catch((error) => window.alert(error.message)),
+      },
+      { separator: true },
+      {
+        label: '上传文件',
+        action: () => triggerFileUpload(),
+      },
+      {
+        label: getEditorActionLabel('用 VS Code 打开当前目录'),
+        disabled: !state.runtime?.editor?.available,
+        action: () => openInEditor({
+          path: state.fileBrowser.currentPath,
+          targetType: 'directory',
+        }).catch((error) => window.alert(error.message)),
+      },
+      {
+        label: getEditorActionLabel('关闭 VS Code'),
+        disabled: !state.runtime?.editor?.available,
+        action: () => closeEditorForCurrentSession().catch((error) => window.alert(error.message)),
+      },
+    ];
+  }
+
+  function buildEntryContextMenuItems(entry) {
+    const items = [];
+    if (entry.type === 'directory') {
+      items.push({
+        label: '打开文件夹',
+        action: () => loadFileBrowser(entry.path, {
+          sessionId: requireBoundFileSessionId(),
+        }).catch((error) => window.alert(error.message)),
+      });
+      items.push({
+        label: getEditorActionLabel('用 VS Code 打开文件夹'),
+        disabled: !state.runtime?.editor?.available,
+        action: () => openInEditor({
+          path: entry.path,
+          targetType: 'directory',
+        }).catch((error) => window.alert(error.message)),
+      });
+    } else {
+      items.push({
+        label: '下载文件',
+        action: () => downloadFile(entry),
+      });
+      items.push({
+        label: getEditorActionLabel('用 VS Code 打开文件'),
+        disabled: !state.runtime?.editor?.available,
+        action: () => openInEditor({
+          path: entry.path,
+          targetType: 'file',
+        }).catch((error) => window.alert(error.message)),
+      });
+    }
+
+    items.push(
+      { separator: true },
+      {
+        label: '修改文件名',
+        action: () => renameEntry(entry).catch((error) => window.alert(error.message)),
+      },
+      {
+        label: '删除',
+        action: () => deleteEntry(entry).catch((error) => window.alert(error.message)),
+      },
+      { separator: true },
+      {
+        label: '刷新文件夹',
+        action: () => refreshFileBrowser().catch((error) => window.alert(error.message)),
+      },
+      {
+        label: '上一级',
+        disabled: !state.fileBrowser.parentPath,
+        action: () => navigateToParentDirectory().catch((error) => window.alert(error.message)),
+      },
+    );
+
+    return items;
+  }
+
+  function showContextMenu(x, y, items) {
+    state.contextMenu = {
+      items,
+      visible: true,
+      x,
+      y,
+    };
+    renderContextMenu();
+  }
+
+  function renderContextMenu() {
+    const { items, visible, x, y } = state.contextMenu;
+    if (!visible) {
+      elements.contextMenu.classList.add('hidden');
+      elements.contextMenu.innerHTML = '';
+      return;
+    }
+
+    elements.contextMenu.innerHTML = '';
+    for (const item of items) {
+      if (item.separator) {
+        const separator = document.createElement('div');
+        separator.className = 'context-menu-separator';
+        elements.contextMenu.append(separator);
+        continue;
       }
 
-      row.append(nameBlock, meta, actions);
-      elements.fileList.append(row);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = item.label;
+      button.disabled = Boolean(item.disabled);
+      button.addEventListener('click', () => {
+        hideContextMenu();
+        item.action?.();
+      });
+      elements.contextMenu.append(button);
+    }
+
+    elements.contextMenu.classList.remove('hidden');
+    const menuWidth = elements.contextMenu.offsetWidth;
+    const menuHeight = elements.contextMenu.offsetHeight;
+    const boundedLeft = Math.max(12, Math.min(x, window.innerWidth - menuWidth - 12));
+    const boundedTop = Math.max(12, Math.min(y, window.innerHeight - menuHeight - 12));
+    elements.contextMenu.style.left = `${boundedLeft}px`;
+    elements.contextMenu.style.top = `${boundedTop}px`;
+  }
+
+  function hideContextMenu() {
+    state.contextMenu.visible = false;
+    renderContextMenu();
+  }
+
+  function handleDocumentClick(event) {
+    if (!state.contextMenu.visible) {
+      return;
+    }
+    if (event.target.closest('#context-menu')) {
+      return;
+    }
+    hideContextMenu();
+  }
+
+  function handleWindowKeydown(event) {
+    if (event.key === 'Escape' && state.contextMenu.visible) {
+      hideContextMenu();
     }
   }
 
@@ -933,17 +1257,18 @@
       return;
     }
 
-    const targetDirectory = state.fileBrowser.currentPath || getPreferredFilePath();
+    const sessionId = requireBoundFileSessionId();
+    const targetDirectory = state.fileBrowser.currentPath || getPreferredFilePath(sessionId);
     state.fileBrowser.uploadBusy = true;
     state.fileBrowser.statusMessage = `正在上传 ${files.length} 个文件...`;
     renderFileBrowser();
 
     try {
       for (const file of files) {
-        await uploadFile(targetDirectory, file);
+        await uploadFile(targetDirectory, file, sessionId);
       }
       state.fileBrowser.statusMessage = `已上传 ${files.length} 个文件`;
-      await loadFileBrowser(targetDirectory);
+      await loadFileBrowser(targetDirectory, { sessionId });
     } catch (error) {
       state.fileBrowser.statusMessage = error.message;
       throw error;
@@ -954,10 +1279,11 @@
     }
   }
 
-  async function uploadFile(directoryPath, file) {
+  async function uploadFile(directoryPath, file, sessionId) {
     const params = new URLSearchParams({
       name: file.name,
       path: directoryPath,
+      sessionId,
     });
     const response = await fetch(`/api/files/upload?${params.toString()}`, {
       method: 'POST',
@@ -982,9 +1308,214 @@
     return payload;
   }
 
-  function getPreferredFilePath() {
-    const activeSession = state.sessions.find((session) => session.id === state.activeSessionId);
-    return activeSession?.cwd || state.fileBrowser.currentPath || state.runtime?.defaultWorkdir || '/';
+  async function renameEntry(entry) {
+    const nextName = window.prompt('输入新的文件名', entry.name);
+    if (!nextName || nextName === entry.name) {
+      return;
+    }
+
+    await api('/api/files/rename', {
+      method: 'PATCH',
+      body: JSON.stringify({
+        nextName,
+        path: entry.path,
+        sessionId: requireBoundFileSessionId(),
+      }),
+    });
+
+    await refreshFileBrowser();
+  }
+
+  async function deleteEntry(entry) {
+    if (!window.confirm(`确定删除 ${entry.name} 吗？`)) {
+      return;
+    }
+
+    const params = new URLSearchParams({
+      path: entry.path,
+      sessionId: requireBoundFileSessionId(),
+    });
+    await api(`/api/files?${params.toString()}`, {
+      method: 'DELETE',
+    });
+
+    await refreshFileBrowser();
+  }
+
+  function downloadFile(entry) {
+    const params = new URLSearchParams({
+      path: entry.path,
+      sessionId: requireBoundFileSessionId(),
+    });
+    const link = document.createElement('a');
+    link.href = `/api/files/download?${params.toString()}`;
+    link.setAttribute('download', entry.name);
+    document.body.append(link);
+    link.click();
+    link.remove();
+  }
+
+  async function openInEditor({ path: targetPath, targetType }) {
+    const sessionId = requireBoundFileSessionId();
+    const result = await api(`/api/editor/sessions/${sessionId}/open`, {
+      method: 'POST',
+      body: JSON.stringify({
+        path: targetPath,
+        targetType,
+      }),
+    });
+
+    const editorWindow = openEditorWindow(sessionId, result.url);
+    if (!editorWindow) {
+      window.alert(`VS Code 无法自动打开。\n请手动访问：${result.url}`);
+    }
+    if (result.password && !result.reused) {
+      window.alert(`VS Code 已打开。\n首次登录密码：${result.password}`);
+    }
+  }
+
+  async function closeEditorForCurrentSession() {
+    const sessionId = requireBoundFileSessionId();
+    await closeEditorForSession(sessionId, {
+      closeWindow: true,
+      showAlert: true,
+    });
+  }
+
+  async function closeEditorForSession(sessionId, { closeWindow = true, showAlert = false } = {}) {
+    await api(`/api/editor/sessions/${sessionId}/close`, {
+      method: 'POST',
+    });
+    clearEditorWindowTracking(sessionId, { closeWindow });
+    if (showAlert) {
+      window.alert('VS Code 会话已关闭');
+    }
+  }
+
+  function openEditorWindow(sessionId, url) {
+    const tracked = state.editorWindows.get(sessionId);
+    const editorWindow = tracked?.windowRef && !tracked.windowRef.closed
+      ? tracked.windowRef
+      : window.open('', `rda-editor-${sessionId}`);
+
+    if (!editorWindow) {
+      return null;
+    }
+
+    try {
+      editorWindow.location = url;
+    } catch (error) {
+      editorWindow.location.href = url;
+    }
+
+    editorWindow.focus();
+    trackEditorWindow(sessionId, editorWindow);
+    return editorWindow;
+  }
+
+  function trackEditorWindow(sessionId, windowRef) {
+    clearEditorWindowTracking(sessionId);
+    const pollTimer = window.setInterval(() => {
+      if (!windowRef.closed) {
+        return;
+      }
+
+      clearEditorWindowTracking(sessionId);
+      api(`/api/editor/sessions/${sessionId}/close`, {
+        method: 'POST',
+      }).catch(() => {});
+    }, 1200);
+
+    state.editorWindows.set(sessionId, {
+      pollTimer,
+      windowRef,
+    });
+  }
+
+  function clearEditorWindowTracking(sessionId, { closeWindow = false } = {}) {
+    const tracked = state.editorWindows.get(sessionId);
+    if (!tracked) {
+      return;
+    }
+
+    window.clearInterval(tracked.pollTimer);
+    state.editorWindows.delete(sessionId);
+    if (closeWindow && tracked.windowRef && !tracked.windowRef.closed) {
+      try {
+        tracked.windowRef.close();
+      } catch (error) {
+        // Ignore window close failures for cross-origin tabs.
+      }
+    }
+  }
+
+  function requireActiveSessionId() {
+    if (!state.activeSessionId) {
+      throw new Error('请先打开终端会话');
+    }
+    return state.activeSessionId;
+  }
+
+  function requireBoundFileSessionId() {
+    if (!state.fileBrowser.sessionId) {
+      throw new Error('文件模式未绑定终端会话');
+    }
+    return state.fileBrowser.sessionId;
+  }
+
+  function getPreferredFilePath(sessionId = state.activeSessionId) {
+    const session = state.sessions.find((item) => item.id === sessionId);
+    return session?.cwd || state.runtime?.defaultWorkdir || '/';
+  }
+
+  function syncFileBrowserAfterSessionChange() {
+    if (!state.fileBrowser.sessionId) {
+      return;
+    }
+
+    const session = state.sessions.find((item) => item.id === state.fileBrowser.sessionId);
+    if (!session || ['EXITED', 'ERROR'].includes(session.status)) {
+      handleSessionEnded(state.fileBrowser.sessionId);
+    }
+  }
+
+  function handleSessionEnded(sessionId) {
+    closeBoundFileBrowser(sessionId);
+    clearEditorWindowTracking(sessionId, { closeWindow: true });
+  }
+
+  function closeBoundFileBrowser(sessionId) {
+    if (state.fileBrowser.sessionId !== sessionId) {
+      return;
+    }
+
+    resetFileBrowser({ preserveDock: false, preserveMessage: false });
+    state.workspaceMode = 'terminal';
+    renderWorkspaceMode();
+    persistWorkspaceState();
+  }
+
+  function resetFileBrowser({ preserveDock = false, preserveMessage = false } = {}) {
+    state.fileBrowser.currentPath = '';
+    state.fileBrowser.entries = [];
+    state.fileBrowser.loading = false;
+    state.fileBrowser.parentPath = null;
+    state.fileBrowser.rootPath = '';
+    state.fileBrowser.selectedPath = '';
+    state.fileBrowser.sessionId = null;
+    state.fileBrowser.uploadBusy = false;
+    if (!preserveMessage) {
+      state.fileBrowser.statusMessage = '';
+    }
+    if (!preserveDock) {
+      state.fileBrowser.dockOpen = false;
+    }
+    renderFileBrowser();
+  }
+
+  function getEditorActionLabel(label) {
+    const reason = state.runtime?.editor?.available ? '' : (state.runtime?.editor?.reason || '未配置');
+    return reason ? `${label}（${reason}）` : label;
   }
 
   async function api(url, options = {}) {
@@ -1037,9 +1568,7 @@
 
   function formatDateTime(value) {
     try {
-      return new Date(value).toLocaleString('zh-CN', {
-        hour12: false,
-      });
+      return new Date(value).toLocaleString('zh-CN', { hour12: false });
     } catch (error) {
       return value;
     }

@@ -229,10 +229,12 @@
 - [web_terminal_workspace_20260403_071413.md](./achieved_tasks/web_terminal_workspace_20260403_071413.md)
 - [storage_logging_and_health_20260403_071414.md](./achieved_tasks/storage_logging_and_health_20260403_071414.md)
 - [workspace_file_mode_and_ui_refinements_20260404_001316.md](./achieved_tasks/workspace_file_mode_and_ui_refinements_20260404_001316.md)
+- [workspace_file_mode_and_editor_sidecar_20260404_061918.md](./achieved_tasks/workspace_file_mode_and_editor_sidecar_20260404_061918.md)
 
 ### 8.3 当前阶段进度
 
 - `TASK-002` 到 `TASK-007` 已完成并归档，MVP 主链路已经具备可运行基线
+- `TASK-012` 与 `TASK-013` 已补齐工作台文件模式、多行启动命令、右键文件操作和条件式编辑器侧车能力
 - 当前活动任务扩展为 `TASK-008` 到 `TASK-011`，覆盖跨平台验证、现状差距分析、验证矩阵整理和文档收口
 - `TASK-008` 仍阻塞于 Linux / WSL 实机环境缺失，`TASK-009` 到 `TASK-011` 用于先完成分析与交付准备
 

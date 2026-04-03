@@ -292,6 +292,7 @@
 | `TASK-010` | 验证矩阵与跨平台补测计划 | 待开始 | 验证矩阵、平台补测计划 | [verification_matrix_and_platform_plan_20260403_231026.md](./tasks/verification_matrix_and_platform_plan_20260403_231026.md) |
 | `TASK-011` | 交付文档收口与操作指引整理 | 进行中 | README、主文档索引、交接文档 | [documentation_handoff_cleanup_20260403_231027.md](./tasks/documentation_handoff_cleanup_20260403_231027.md) |
 | `TASK-012` | 工作台文件模式与交互优化实现 | 已归档 | Web App, File API, Auth Dialog | [workspace_file_mode_and_ui_refinements_20260404_001316.md](./achieved_tasks/workspace_file_mode_and_ui_refinements_20260404_001316.md) |
+| `TASK-013` | 工作台 Finder 文件视图与编辑器侧车增强 | 已归档 | Web App, File API, code-server Sidecar | [workspace_file_mode_and_editor_sidecar_20260404_061918.md](./achieved_tasks/workspace_file_mode_and_editor_sidecar_20260404_061918.md) |
 
 ## 13. 当前阶段范围
 
@@ -310,6 +311,8 @@
 
 - macOS 本地 MVP 主链路已打通
 - 登录、建会话、WebSocket attach、detach、手动 close 已完成验证
+- 工作台文件模式、右键文件操作、目录安全边界和多行启动命令已补齐
+- `code-server` 侧车已完成接口与生命周期集成，当前宿主机仍缺少 `code-server` 二进制
 - 当前工作阶段已从核心实现切换为分析、验证与交付收口
 - Linux / WSL 的实机部署验证仍待完成，验证矩阵和文档收口作为并行工作推进
 

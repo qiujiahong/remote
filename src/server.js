@@ -5,6 +5,7 @@ const { createConfig } = require('./config');
 const { createLogger } = require('./logger');
 const { AppDatabase } = require('./db');
 const { AuthService } = require('./auth-service');
+const { CodeServerService } = require('./code-server-service');
 const { FileService } = require('./file-service');
 const { TerminalSessionManager } = require('./session-manager');
 const { TmuxAdapter } = require('./tmux-adapter');
@@ -30,14 +31,25 @@ db.initialize();
 
 const authService = new AuthService({ db, config, logger });
 const tmuxAdapter = new TmuxAdapter(config, logger);
-const fileService = new FileService({ authService, config });
 const sessionManager = new TerminalSessionManager({
   authService,
   config,
   db,
+  lifecycleHooks: {
+    onSessionTerminated: (session, reason) => {
+      codeServerService.stopSessionEditor(session?.id, reason);
+    },
+  },
   logger,
   tmuxAdapter,
 });
+const codeServerService = new CodeServerService({
+  authService,
+  config,
+  logger,
+  sessionManager,
+});
+const fileService = new FileService({ authService, config, sessionManager });
 
 const server = createServer(async (req, res) => {
   const context = getRequestContext(req);
@@ -141,6 +153,7 @@ const server = createServer(async (req, res) => {
       if (method === 'GET' && url.pathname === '/api/files') {
         const listing = fileService.listDirectory({
           userId: auth.user.id,
+          sessionId: url.searchParams.get('sessionId'),
           targetPath: url.searchParams.get('path'),
           context,
         });
@@ -156,6 +169,7 @@ const server = createServer(async (req, res) => {
           fileName: url.searchParams.get('name'),
           content,
           context,
+          sessionId: url.searchParams.get('sessionId'),
         });
         sendJson(res, 201, uploadResult);
         return;
@@ -164,10 +178,61 @@ const server = createServer(async (req, res) => {
       if (method === 'GET' && url.pathname === '/api/files/download') {
         const download = fileService.getDownloadFile({
           userId: auth.user.id,
+          sessionId: url.searchParams.get('sessionId'),
           targetPath: url.searchParams.get('path'),
           context,
         });
         sendDownloadFile(res, download);
+        return;
+      }
+
+      if (method === 'PATCH' && url.pathname === '/api/files/rename') {
+        const body = await readJsonBody(req);
+        const renamed = fileService.renameEntry({
+          context,
+          nextName: body.nextName,
+          sessionId: body.sessionId,
+          targetPath: body.path,
+          userId: auth.user.id,
+        });
+        sendJson(res, 200, renamed);
+        return;
+      }
+
+      if (method === 'DELETE' && url.pathname === '/api/files') {
+        const deleted = fileService.deleteEntry({
+          context,
+          sessionId: url.searchParams.get('sessionId'),
+          targetPath: url.searchParams.get('path'),
+          userId: auth.user.id,
+        });
+        sendJson(res, 200, deleted);
+        return;
+      }
+
+      const editorOpenMatch = url.pathname.match(/^\/api\/editor\/sessions\/([^/]+)\/open$/);
+      if (method === 'POST' && editorOpenMatch) {
+        const body = await readJsonBody(req);
+        const launch = await codeServerService.openEditorSession({
+          context,
+          requestHost: req.headers.host || '',
+          sessionId: editorOpenMatch[1],
+          targetPath: body.path,
+          targetType: body.targetType,
+          userId: auth.user.id,
+        });
+        sendJson(res, 200, launch);
+        return;
+      }
+
+      const editorCloseMatch = url.pathname.match(/^\/api\/editor\/sessions\/([^/]+)\/close$/);
+      if (method === 'POST' && editorCloseMatch) {
+        const closed = codeServerService.closeEditorSession({
+          context,
+          sessionId: editorCloseMatch[1],
+          userId: auth.user.id,
+        });
+        sendJson(res, 200, closed);
         return;
       }
 
@@ -306,6 +371,7 @@ function resolveStaticPath(urlPath) {
 
 function runtimeStatus() {
   return {
+    editor: codeServerService.getRuntimeStatus(),
     defaultShell: config.defaultShell,
     defaultWorkdir: config.defaultWorkdir,
     maxTerminalSessionsPerUser: config.maxTerminalSessionsPerUser,

@@ -29,14 +29,15 @@
       </section>
 
       <section id="workspace-view" class="view hidden">
-        <aside class="sidebar">
+        <aside id="sidebar" class="sidebar">
           <div class="sidebar-header">
-            <div>
+            <div class="sidebar-copy">
               <h2>终端会话</h2>
               <p id="runtime-status"></p>
             </div>
+            <button id="sidebar-toggle-button" type="button" class="secondary sidebar-toggle-button">收起</button>
           </div>
-          <div class="sidebar-actions">
+          <div id="sidebar-actions" class="sidebar-actions">
             <button id="new-session-button">新建终端</button>
             <button id="refresh-sessions-button" class="secondary">刷新</button>
           </div>
@@ -47,40 +48,52 @@
           <header class="workspace-header">
             <div id="tab-bar" class="tab-bar"></div>
             <div class="workspace-actions">
-              <div class="mode-switch" aria-label="工作区模式切换">
-                <button id="terminal-mode-button" type="button" class="secondary mode-button active">终端模式</button>
-                <button id="file-mode-button" type="button" class="secondary mode-button">文件模式</button>
-              </div>
+              <button id="terminal-mode-button" type="button" class="secondary mode-button active">终端模式</button>
+              <button id="file-mode-button" type="button" class="secondary mode-button">文件模式</button>
               <span id="connection-status" class="status-pill">未连接</span>
               <button id="change-password-button" class="secondary">修改密码</button>
               <button id="logout-button" class="secondary">退出</button>
             </div>
           </header>
-          <div id="terminal-host" class="terminal-host">
-            <div class="empty-state">
-              <h3>还没有打开终端</h3>
-              <p>从左侧创建或打开一个终端会话。</p>
-            </div>
-          </div>
-          <section id="file-browser-panel" class="file-browser-panel hidden">
-            <div class="file-browser-toolbar">
-              <form id="file-path-form" class="file-path-form">
-                <input id="file-path-input" type="text" placeholder="输入目录路径">
-                <button type="submit">打开</button>
-                <button id="file-up-button" type="button" class="secondary">上一级</button>
-                <button id="file-refresh-button" type="button" class="secondary">刷新</button>
-              </form>
-              <div class="file-browser-actions">
-                <button id="file-upload-button" type="button">上传文件</button>
-                <input id="file-upload-input" type="file" multiple hidden>
+          <section id="workspace-content" class="workspace-content">
+            <div id="terminal-host" class="terminal-host">
+              <div class="empty-state">
+                <h3>还没有打开终端</h3>
+                <p>从左侧创建或打开一个终端会话。</p>
               </div>
             </div>
-            <p id="file-browser-status" class="file-browser-status">文件模式未打开。</p>
-            <div id="file-list" class="file-list"></div>
+            <button id="file-dock-toggle" type="button" class="file-dock-toggle">文件</button>
+            <section id="file-browser-panel" class="file-browser-panel hidden">
+              <div class="file-browser-toolbar">
+                <form id="file-path-form" class="file-path-form">
+                  <input id="file-path-input" type="text" placeholder="输入目录路径">
+                  <button type="submit">打开</button>
+                  <button id="file-up-button" type="button" class="secondary">上一级</button>
+                  <button id="file-refresh-button" type="button" class="secondary">刷新</button>
+                </form>
+                <div class="file-browser-actions">
+                  <button id="file-upload-button" type="button">上传文件</button>
+                  <button id="file-panel-close" type="button" class="secondary">关闭</button>
+                  <input id="file-upload-input" type="file" multiple hidden>
+                </div>
+              </div>
+              <p id="file-browser-status" class="file-browser-status">文件模式未打开。</p>
+              <div class="file-list-shell">
+                <div class="file-list-header">
+                  <span>名称</span>
+                  <span>类型</span>
+                  <span>大小</span>
+                  <span>修改时间</span>
+                </div>
+                <div id="file-list" class="file-list"></div>
+              </div>
+            </section>
           </section>
         </main>
       </section>
     </div>
+
+    <div id="context-menu" class="context-menu hidden"></div>
 
     <dialog id="password-modal" class="session-modal">
       <form id="password-form" class="session-modal-card" method="dialog">
@@ -128,7 +141,7 @@
         </label>
         <label>
           启动后执行命令
-          <input id="config-startup-command" name="startupCommand" type="text" placeholder="可留空">
+          <textarea id="config-startup-command" name="startupCommand" rows="6" placeholder="可留空，支持多行"></textarea>
         </label>
         <div class="session-modal-actions">
           <button id="session-config-cancel" type="button" class="secondary">取消</button>

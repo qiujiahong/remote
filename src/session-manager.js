@@ -4,11 +4,12 @@ const path = require('node:path');
 const { createId } = require('./security');
 
 class TerminalSessionManager {
-  constructor({ db, tmuxAdapter, authService, config, logger }) {
+  constructor({ db, tmuxAdapter, authService, config, logger, lifecycleHooks = {} }) {
     this.db = db;
     this.tmuxAdapter = tmuxAdapter;
     this.authService = authService;
     this.config = config;
+    this.lifecycleHooks = lifecycleHooks;
     this.logger = logger;
     this.liveConnections = new Map();
   }
@@ -191,6 +192,7 @@ class TerminalSessionManager {
       closedAt: new Date().toISOString(),
       exitReason: 'closed_by_user',
     });
+    this.notifySessionTerminated(this.db.getTerminalSessionById(session.id), 'closed_by_user');
 
     this.authService.writeAuditLog({
       userId,
@@ -355,6 +357,7 @@ class TerminalSessionManager {
         closedAt: new Date().toISOString(),
         exitReason: exitCode === 0 ? 'shell_exited' : `shell_exited_${exitCode}`,
       });
+      this.notifySessionTerminated(this.db.getTerminalSessionById(sessionId), exitCode === 0 ? 'shell_exited' : `shell_exited_${exitCode}`);
     }
   }
 
@@ -388,6 +391,18 @@ class TerminalSessionManager {
       status: 'DETACHED',
       activeConnectionCount: 0,
     });
+  }
+
+  notifySessionTerminated(session, reason) {
+    try {
+      this.lifecycleHooks.onSessionTerminated?.(session, reason);
+    } catch (error) {
+      this.logger.warn('Session termination hook failed', {
+        error: error.message,
+        reason,
+        sessionId: session?.id,
+      });
+    }
   }
 }
 

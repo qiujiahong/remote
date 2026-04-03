@@ -17,8 +17,7 @@ class TmuxAdapter {
     this.runSync(['new-session', '-d', '-s', sessionName, '-c', cwd, shell]);
     if (startupCommand) {
       const paneId = this.getPrimaryPaneId(sessionName);
-      this.sendKeysToPane(paneId, startupCommand);
-      this.sendKeysToPane(paneId, '\r');
+      this.sendTextBlockToPane(paneId, startupCommand);
     }
   }
 
@@ -115,6 +114,17 @@ class TmuxAdapter {
     }
 
     this.runSync(['send-keys', '-t', paneId, '-l', data]);
+  }
+
+  sendTextBlockToPane(paneId, text) {
+    const normalized = String(text || '').replaceAll('\r\n', '\n');
+    const lines = normalized.split('\n');
+    for (let index = 0; index < lines.length; index += 1) {
+      if (lines[index]) {
+        this.sendKeysToPane(paneId, lines[index]);
+      }
+      this.sendKeysToPane(paneId, '\r');
+    }
   }
 }
 

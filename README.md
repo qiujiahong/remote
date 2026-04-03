@@ -6,6 +6,8 @@
 - 多终端会话并发
 - 页面关闭后终端继续运行
 - 通过 `tmux` 持久化终端会话
+- 终端模式下可展开文件浮层，文件模式支持上传、下载、重命名、删除
+- 启动后执行命令支持多行文本
 - SQLite 保存用户、会话元数据和审计日志
 
 ## 当前实现
@@ -17,6 +19,8 @@
 - 终端会话管理与 `tmux` 集成
 - WebSocket 终端桥接
 - 最小前端工作台
+- 文件模式、右键文件操作、折叠式文件浮层
+- 多行启动命令与终端配置弹窗
 - 健康检查、结构化日志、SQLite 存储
 
 当前阶段：
@@ -27,7 +31,7 @@
 
 - Linux / WSL 实机验证
 - 验证矩阵与交付文档进一步收口
-- 多用户、SSO、文件传输等后续能力
+- 多用户、SSO、细粒度权限与宿主 `code-server` 二进制安装/实机验证
 
 ## 本地运行
 
@@ -99,6 +103,10 @@ npm test
 - `RDA_TMUX_BINARY`
 - `RDA_TMUX_SOCKET_PATH`
 - `RDA_MAX_TERMINALS_PER_USER`
+- `RDA_CODE_SERVER_BINARY`
+- `RDA_CODE_SERVER_BIND_HOST`
+- `RDA_CODE_SERVER_BASE_PORT`
+- `RDA_CODE_SERVER_PUBLIC_HOST`
 
 ## 文档
 
