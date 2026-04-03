@@ -1,0 +1,403 @@
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { createId } = require('./security');
+
+class TerminalSessionManager {
+  constructor({ db, tmuxAdapter, authService, config, logger }) {
+    this.db = db;
+    this.tmuxAdapter = tmuxAdapter;
+    this.authService = authService;
+    this.config = config;
+    this.logger = logger;
+    this.liveConnections = new Map();
+  }
+
+  listSessions(userId) {
+    const sessions = this.db.listTerminalSessionsForUser(userId);
+    return sessions.map((session) => this.reconcileSessionState(session));
+  }
+
+  createSession({ userId, displayName, cwd, shell, startupCommand, context }) {
+    if (!this.tmuxAdapter.isAvailable()) {
+      const error = new Error('tmux is not available');
+      error.statusCode = 503;
+      error.code = 'TMUX_UNAVAILABLE';
+      throw error;
+    }
+
+    const activeCount = this.db.countActiveTerminalSessions(userId);
+    if (activeCount >= this.config.maxTerminalSessionsPerUser) {
+      const error = new Error('Terminal session limit reached');
+      error.statusCode = 400;
+      error.code = 'TERMINAL_LIMIT_REACHED';
+      throw error;
+    }
+
+    const resolvedCwd = resolveExistingDirectory(cwd || this.config.defaultWorkdir, this.config.defaultWorkdir);
+    const resolvedShell = shell || this.config.defaultShell;
+    const id = createId();
+    const tmuxSessionName = `rda-${id}`;
+    const now = new Date().toISOString();
+
+    this.db.createTerminalSession({
+      id,
+      ownerUserId: userId,
+      displayName: displayName || path.basename(resolvedCwd) || 'terminal',
+      status: 'CREATING',
+      cwd: resolvedCwd,
+      shell: resolvedShell,
+      startupCommand: String(startupCommand || ''),
+      platform: os.platform(),
+      tmuxSessionName,
+      createdAt: now,
+    });
+
+    try {
+      this.startTerminalProcess(this.db.getTerminalSessionById(id));
+      this.authService.writeAuditLog({
+        userId,
+        context,
+        eventType: 'terminal.session.created',
+        targetType: 'terminal_session',
+        targetId: id,
+        result: 'success',
+        metadata: {
+          cwd: resolvedCwd,
+          shell: resolvedShell,
+          startupCommand: String(startupCommand || ''),
+        },
+      });
+    } catch (error) {
+      this.db.updateTerminalSessionState(id, {
+        status: 'ERROR',
+        closedAt: now,
+        exitReason: error.message,
+      });
+      throw error;
+    }
+
+    return this.db.getTerminalSessionById(id);
+  }
+
+  updateSessionConfig({ userId, sessionId, displayName, cwd, shell, startupCommand, context }) {
+    const session = this.reconcileSessionState(this.assertOwnedSession(userId, sessionId));
+    if (session.status === 'RUNNING') {
+      const error = new Error('Please detach from the terminal before editing its config');
+      error.statusCode = 400;
+      error.code = 'SESSION_CONFIG_REQUIRES_DETACH';
+      throw error;
+    }
+
+    const resolvedCwd = resolveExistingDirectory(cwd || session.cwd || this.config.defaultWorkdir, this.config.defaultWorkdir);
+    const resolvedShell = shell || session.shell || this.config.defaultShell;
+    const nextDisplayName = displayName || path.basename(resolvedCwd) || session.displayName || 'terminal';
+    const nextStartupCommand = String(startupCommand || '');
+
+    this.db.updateTerminalSessionState(session.id, {
+      displayName: nextDisplayName,
+      cwd: resolvedCwd,
+      shell: resolvedShell,
+      startupCommand: nextStartupCommand,
+    });
+
+    this.authService.writeAuditLog({
+      userId,
+      context,
+      eventType: 'terminal.session.config_updated',
+      targetType: 'terminal_session',
+      targetId: session.id,
+      result: 'success',
+      metadata: {
+        cwd: resolvedCwd,
+        shell: resolvedShell,
+        startupCommand: nextStartupCommand,
+      },
+    });
+
+    return this.db.getTerminalSessionById(session.id);
+  }
+
+  restartSession({ userId, sessionId, context }) {
+    const session = this.reconcileSessionState(this.assertOwnedSession(userId, sessionId));
+    if (!['EXITED', 'ERROR'].includes(session.status)) {
+      return session;
+    }
+
+    this.db.updateTerminalSessionState(session.id, {
+      status: 'CREATING',
+      activeConnectionCount: 0,
+      closedAt: null,
+      exitReason: null,
+      lastAttachedAt: null,
+    });
+
+    try {
+      this.startTerminalProcess(this.db.getTerminalSessionById(session.id));
+      this.authService.writeAuditLog({
+        userId,
+        context,
+        eventType: 'terminal.session.restarted',
+        targetType: 'terminal_session',
+        targetId: session.id,
+        result: 'success',
+      });
+      return this.db.getTerminalSessionById(session.id);
+    } catch (error) {
+      this.db.updateTerminalSessionState(session.id, {
+        status: 'ERROR',
+        closedAt: new Date().toISOString(),
+        exitReason: error.message,
+      });
+      throw error;
+    }
+  }
+
+  createAttachToken({ userId, sessionId, context }) {
+    const session = this.assertOwnedSession(userId, sessionId);
+    const reconciled = this.reconcileSessionState(session);
+    if (reconciled.status === 'EXITED' || reconciled.status === 'ERROR') {
+      const error = new Error('Terminal session is not attachable');
+      error.statusCode = 400;
+      error.code = 'SESSION_NOT_ATTACHABLE';
+      throw error;
+    }
+
+    return this.authService.createAttachToken({
+      userId,
+      terminalSessionId: sessionId,
+      context,
+    });
+  }
+
+  closeSession({ userId, sessionId, context }) {
+    const session = this.assertOwnedSession(userId, sessionId);
+    this.db.updateTerminalSessionState(session.id, {
+      status: 'CLOSING',
+    });
+
+    const liveConnections = this.liveConnections.get(session.id) || new Map();
+    for (const connection of liveConnections.values()) {
+      connection.close();
+    }
+
+    if (this.tmuxAdapter.hasSession(session.tmuxSessionName)) {
+      this.tmuxAdapter.killSession(session.tmuxSessionName);
+    }
+
+    this.db.updateTerminalSessionState(session.id, {
+      status: 'EXITED',
+      activeConnectionCount: 0,
+      closedAt: new Date().toISOString(),
+      exitReason: 'closed_by_user',
+    });
+
+    this.authService.writeAuditLog({
+      userId,
+      context,
+      eventType: 'terminal.session.closed',
+      targetType: 'terminal_session',
+      targetId: session.id,
+      result: 'success',
+    });
+  }
+
+  deleteSession({ userId, sessionId, context }) {
+    const session = this.reconcileSessionState(this.assertOwnedSession(userId, sessionId));
+    if (!['EXITED', 'ERROR'].includes(session.status)) {
+      const error = new Error('Please end the terminal before deleting it');
+      error.statusCode = 400;
+      error.code = 'SESSION_DELETE_REQUIRES_EXIT';
+      throw error;
+    }
+
+    this.db.deleteTerminalSession(session.id);
+    this.authService.writeAuditLog({
+      userId,
+      context,
+      eventType: 'terminal.session.deleted',
+      targetType: 'terminal_session',
+      targetId: session.id,
+      result: 'success',
+    });
+  }
+
+  openLiveConnection({ userId, sessionId, cols, rows, context, onData, onExit, onError }) {
+    const session = this.reconcileSessionState(this.assertOwnedSession(userId, sessionId));
+    if (session.status === 'EXITED' || session.status === 'ERROR') {
+      const error = new Error('Terminal session already exited');
+      error.statusCode = 410;
+      error.code = 'SESSION_EXITED';
+      throw error;
+    }
+
+    const paneId = this.tmuxAdapter.getPrimaryPaneId(session.tmuxSessionName);
+    const snapshot = this.tmuxAdapter.capturePane(paneId, 2000);
+    const connectionId = createId();
+    let terminatedByCaller = false;
+    const controlClient = this.tmuxAdapter.startControlClient({
+      sessionName: session.tmuxSessionName,
+      paneId,
+      cols,
+      rows,
+      onData,
+      onError,
+      onExit: (code) => {
+        if (terminatedByCaller) {
+          return;
+        }
+        this.handleConnectionClosed(session.id, {
+          updateExitState: !this.tmuxAdapter.hasSession(session.tmuxSessionName),
+          exitCode: code,
+        });
+        this.unregisterConnection(session.id, connectionId);
+        onExit?.(code);
+      },
+    });
+
+    this.registerConnection(session.id, connectionId, controlClient);
+
+    this.incrementConnectionCount(session.id, true);
+    this.db.updateTerminalSessionState(session.id, {
+      lastAttachedAt: new Date().toISOString(),
+    });
+
+    this.authService.writeAuditLog({
+      userId,
+      context,
+      eventType: 'terminal.session.bridge_opened',
+      targetType: 'terminal_session',
+      targetId: session.id,
+      result: 'success',
+    });
+
+    let closed = false;
+    return {
+      snapshot,
+      session: this.db.getTerminalSessionById(session.id),
+      resize: (nextCols, nextRows) => controlClient.resize(nextCols, nextRows),
+      writeInput: (data) => controlClient.writeInput(data),
+      close: () => {
+        if (closed) {
+          return;
+        }
+        closed = true;
+        terminatedByCaller = true;
+        controlClient.close();
+        this.unregisterConnection(session.id, connectionId);
+        this.handleConnectionClosed(session.id, {
+          updateExitState: false,
+        });
+      },
+    };
+  }
+
+  assertOwnedSession(userId, sessionId) {
+    const session = this.db.getTerminalSessionById(sessionId);
+    if (!session || session.ownerUserId !== userId) {
+      const error = new Error('Terminal session not found');
+      error.statusCode = 404;
+      error.code = 'SESSION_NOT_FOUND';
+      throw error;
+    }
+
+    return session;
+  }
+
+  reconcileSessionState(session) {
+    if (!session || ['EXITED', 'ERROR'].includes(session.status)) {
+      return session;
+    }
+
+    const exists = this.tmuxAdapter.hasSession(session.tmuxSessionName);
+    if (!exists) {
+      this.db.updateTerminalSessionState(session.id, {
+        status: 'EXITED',
+        activeConnectionCount: 0,
+        closedAt: new Date().toISOString(),
+        exitReason: session.exitReason || 'shell_exited',
+      });
+      return this.db.getTerminalSessionById(session.id);
+    }
+
+    const nextStatus = session.activeConnectionCount > 0 ? 'RUNNING' : 'DETACHED';
+    if (session.status !== nextStatus) {
+      this.db.updateTerminalSessionState(session.id, { status: nextStatus });
+      return this.db.getTerminalSessionById(session.id);
+    }
+
+    return session;
+  }
+
+  incrementConnectionCount(sessionId, increment) {
+    const current = this.db.getTerminalSessionById(sessionId);
+    const nextCount = Math.max(0, (current.activeConnectionCount || 0) + (increment ? 1 : -1));
+    this.db.updateTerminalSessionState(sessionId, {
+      activeConnectionCount: nextCount,
+      status: nextCount > 0 ? 'RUNNING' : 'DETACHED',
+    });
+  }
+
+  handleConnectionClosed(sessionId, { updateExitState, exitCode }) {
+    const current = this.db.getTerminalSessionById(sessionId);
+    if (!current) {
+      return;
+    }
+
+    if (current.activeConnectionCount > 0) {
+      this.incrementConnectionCount(sessionId, false);
+    }
+
+    if (updateExitState) {
+      this.db.updateTerminalSessionState(sessionId, {
+        status: 'EXITED',
+        activeConnectionCount: 0,
+        closedAt: new Date().toISOString(),
+        exitReason: exitCode === 0 ? 'shell_exited' : `shell_exited_${exitCode}`,
+      });
+    }
+  }
+
+  registerConnection(sessionId, connectionId, controlClient) {
+    const connections = this.liveConnections.get(sessionId) || new Map();
+    connections.set(connectionId, controlClient);
+    this.liveConnections.set(sessionId, connections);
+  }
+
+  unregisterConnection(sessionId, connectionId) {
+    const connections = this.liveConnections.get(sessionId);
+    if (!connections) {
+      return;
+    }
+
+    connections.delete(connectionId);
+    if (connections.size === 0) {
+      this.liveConnections.delete(sessionId);
+    }
+  }
+
+  startTerminalProcess(session) {
+    this.tmuxAdapter.createSession({
+      sessionName: session.tmuxSessionName,
+      cwd: session.cwd,
+      shell: session.shell,
+      startupCommand: session.startupCommand,
+    });
+
+    this.db.updateTerminalSessionState(session.id, {
+      status: 'DETACHED',
+      activeConnectionCount: 0,
+    });
+  }
+}
+
+function resolveExistingDirectory(candidate, fallback) {
+  if (candidate && fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
+    return candidate;
+  }
+  return fallback;
+}
+
+module.exports = {
+  TerminalSessionManager,
+};

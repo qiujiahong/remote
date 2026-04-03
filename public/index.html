@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Remote Dev Assistant</title>
+    <link rel="stylesheet" href="/vendor/xterm.css">
+    <link rel="stylesheet" href="/app.css">
+  </head>
+  <body>
+    <div id="app">
+      <section id="login-view" class="view">
+        <div class="card login-card">
+          <h1>Remote Dev Assistant</h1>
+          <p>登录后访问浏览器终端工作台。</p>
+          <form id="login-form">
+            <label>
+              用户名
+              <input id="username" name="username" type="text" autocomplete="username" value="admin">
+            </label>
+            <label>
+              密码
+              <input id="password" name="password" type="password" autocomplete="current-password" value="changeme123!">
+            </label>
+            <button type="submit">登录</button>
+          </form>
+          <p id="login-error" class="error-text"></p>
+        </div>
+      </section>
+
+      <section id="workspace-view" class="view hidden">
+        <aside class="sidebar">
+          <div class="sidebar-header">
+            <div>
+              <h2>终端会话</h2>
+              <p id="runtime-status"></p>
+            </div>
+          </div>
+          <div class="sidebar-actions">
+            <button id="new-session-button">新建终端</button>
+            <button id="refresh-sessions-button" class="secondary">刷新</button>
+          </div>
+          <div id="session-list" class="session-list"></div>
+        </aside>
+
+        <main class="workspace">
+          <header class="workspace-header">
+            <div id="tab-bar" class="tab-bar"></div>
+            <div class="workspace-actions">
+              <div class="mode-switch" aria-label="工作区模式切换">
+                <button id="terminal-mode-button" type="button" class="secondary mode-button active">终端模式</button>
+                <button id="file-mode-button" type="button" class="secondary mode-button">文件模式</button>
+              </div>
+              <span id="connection-status" class="status-pill">未连接</span>
+              <button id="change-password-button" class="secondary">修改密码</button>
+              <button id="logout-button" class="secondary">退出</button>
+            </div>
+          </header>
+          <div id="terminal-host" class="terminal-host">
+            <div class="empty-state">
+              <h3>还没有打开终端</h3>
+              <p>从左侧创建或打开一个终端会话。</p>
+            </div>
+          </div>
+          <section id="file-browser-panel" class="file-browser-panel hidden">
+            <div class="file-browser-toolbar">
+              <form id="file-path-form" class="file-path-form">
+                <input id="file-path-input" type="text" placeholder="输入目录路径">
+                <button type="submit">打开</button>
+                <button id="file-up-button" type="button" class="secondary">上一级</button>
+                <button id="file-refresh-button" type="button" class="secondary">刷新</button>
+              </form>
+              <div class="file-browser-actions">
+                <button id="file-upload-button" type="button">上传文件</button>
+                <input id="file-upload-input" type="file" multiple hidden>
+              </div>
+            </div>
+            <p id="file-browser-status" class="file-browser-status">文件模式未打开。</p>
+            <div id="file-list" class="file-list"></div>
+          </section>
+        </main>
+      </section>
+    </div>
+
+    <dialog id="password-modal" class="session-modal">
+      <form id="password-form" class="session-modal-card" method="dialog">
+        <div class="session-modal-header">
+          <h3>修改密码</h3>
+          <button id="password-cancel-top" type="button" class="secondary">关闭</button>
+        </div>
+        <label>
+          当前密码
+          <input id="password-current" name="currentPassword" type="password" autocomplete="current-password" required>
+        </label>
+        <label>
+          新密码
+          <input id="password-next" name="nextPassword" type="password" autocomplete="new-password" minlength="8" required>
+        </label>
+        <label>
+          确认新密码
+          <input id="password-confirm" name="confirmPassword" type="password" autocomplete="new-password" minlength="8" required>
+        </label>
+        <p id="password-error" class="error-text dialog-error"></p>
+        <div class="session-modal-actions">
+          <button id="password-cancel" type="button" class="secondary">取消</button>
+          <button id="password-submit" type="submit">更新密码</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="session-config-modal" class="session-modal">
+      <form id="session-config-form" class="session-modal-card" method="dialog">
+        <div class="session-modal-header">
+          <h3 id="session-config-title">终端配置</h3>
+          <button id="session-config-cancel-top" type="button" class="secondary">关闭</button>
+        </div>
+        <label>
+          终端名称
+          <input id="config-display-name" name="displayName" type="text" placeholder="可选">
+        </label>
+        <label>
+          启动目录
+          <input id="config-cwd" name="cwd" type="text" required>
+        </label>
+        <label>
+          启动 Shell
+          <input id="config-shell" name="shell" type="text" required>
+        </label>
+        <label>
+          启动后执行命令
+          <input id="config-startup-command" name="startupCommand" type="text" placeholder="可留空">
+        </label>
+        <div class="session-modal-actions">
+          <button id="session-config-cancel" type="button" class="secondary">取消</button>
+          <button id="session-config-submit" type="submit">保存</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script src="/vendor/xterm.js"></script>
+    <script src="/vendor/addon-fit.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>

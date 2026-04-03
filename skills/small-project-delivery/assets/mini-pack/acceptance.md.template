@@ -1,0 +1,11 @@
+# __TITLE__ Acceptance
+
+## Must Pass
+
+__ACCEPTANCE_CHECKS__
+
+## Evidence
+
+- [ ] Main command, page, or flow works
+- [ ] At least one concrete check was run
+- [ ] Remaining gaps are recorded

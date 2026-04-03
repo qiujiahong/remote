@@ -1,0 +1,71 @@
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+function readBoolean(value, fallback) {
+  if (value === undefined) {
+    return fallback;
+  }
+
+  return ['1', 'true', 'yes', 'on'].includes(String(value).toLowerCase());
+}
+
+function readNumber(value, fallback) {
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function createConfig() {
+  const rootDir = process.cwd();
+  const runtimeDir = path.resolve(process.env.RDA_RUNTIME_DIR || path.join(rootDir, '.runtime'));
+  const publicDir = path.join(rootDir, 'public');
+  const cookieName = process.env.RDA_COOKIE_NAME || 'rda_session';
+  const isProduction = process.env.NODE_ENV === 'production';
+
+  const config = {
+    rootDir,
+    publicDir,
+    runtimeDir,
+    dataDir: runtimeDir,
+    databasePath: path.resolve(process.env.RDA_DATABASE_PATH || path.join(runtimeDir, 'app.sqlite')),
+    tmuxBinary: resolveCommandPath(process.env.RDA_TMUX_BINARY || 'tmux'),
+    tmuxSocketPath: path.resolve(process.env.RDA_TMUX_SOCKET_PATH || path.join(runtimeDir, 'tmux.sock')),
+    host: process.env.HOST || process.env.RDA_HOST || '127.0.0.1',
+    port: readNumber(process.env.PORT || process.env.RDA_PORT, 3000),
+    cookieName,
+    sessionTtlMs: readNumber(process.env.RDA_SESSION_TTL_MS, 24 * 60 * 60 * 1000),
+    attachTokenTtlMs: readNumber(process.env.RDA_ATTACH_TOKEN_TTL_MS, 60 * 1000),
+    maxTerminalSessionsPerUser: readNumber(process.env.RDA_MAX_TERMINALS_PER_USER, 10),
+    defaultShell: process.env.RDA_DEFAULT_SHELL || process.env.SHELL || '/bin/zsh',
+    defaultWorkdir: path.resolve(process.env.RDA_DEFAULT_WORKDIR || os.homedir() || process.env.HOME || rootDir),
+    adminUsername: process.env.RDA_ADMIN_USERNAME || 'admin',
+    adminPassword: process.env.RDA_ADMIN_PASSWORD || 'changeme123!',
+    secureCookies: readBoolean(process.env.RDA_SECURE_COOKIES, isProduction),
+    logLevel: process.env.RDA_LOG_LEVEL || 'info',
+  };
+
+  fs.mkdirSync(config.runtimeDir, { recursive: true });
+  return config;
+}
+
+function resolveCommandPath(command) {
+  if (!command) {
+    return command;
+  }
+
+  if (path.isAbsolute(command) && fs.existsSync(command)) {
+    return command;
+  }
+
+  const lookup = spawnSync('which', [command], { encoding: 'utf8' });
+  if (lookup.status === 0) {
+    return lookup.stdout.trim() || command;
+  }
+
+  return command;
+}
+
+module.exports = {
+  createConfig,
+};

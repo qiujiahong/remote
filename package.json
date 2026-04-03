@@ -1,0 +1,27 @@
+{
+  "name": "remote",
+  "version": "1.0.0",
+  "description": "Remote development assistant with authenticated browser terminal access.",
+  "main": "src/server.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "doctor": "node scripts/doctor.js",
+    "deploy:mac": "sh scripts/install_macos_service.sh",
+    "undeploy:mac": "sh scripts/uninstall_macos_service.sh",
+    "test": "node --test"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "node-pty": "^1.1.0",
+    "ws": "^8.20.0"
+  }
+}

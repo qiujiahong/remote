@@ -1,0 +1,175 @@
+# 存储、审计与可观测性架构
+
+来源总需求：
+
+- [REQ-F-08](../architecture.md)
+- [REQ-T-06](../architecture.md)
+- [REQ-T-10](../architecture.md)
+
+## 1. 子需求台账
+
+| ID | 需求 | 状态 | 说明 |
+| --- | --- | --- | --- |
+| `AUD-001` | 记录登录、登出、创建会话、关闭会话等关键事件 | 已设计（MVP） | 写入审计日志表 |
+| `AUD-002` | 记录服务异常和终端连接异常 | 已设计（MVP） | 结构化错误日志 |
+| `AUD-003` | 记录用户操作审计日志 | 已设计（后续） | MVP 只记录关键事件，不录全量命令内容 |
+| `AUD-004` | 提供基础诊断页面 | 已设计（后续） | 先以诊断接口和日志代替 |
+| `DATA-001` | 保存终端会话元数据 | 已设计（MVP） | 会话 ID、状态、目录、名称等 |
+| `DATA-002` | 浏览器断开后服务端仍保留会话记录 | 已设计（MVP） | DB 元数据不随连接删除 |
+| `DATA-003` | 初期单机存储采用 SQLite | 已设计（MVP） | 单文件部署简单 |
+| `DATA-004` | 后续可升级到 PostgreSQL | 已设计（后续） | 仓储层抽象预留 |
+| `OPS-001` | 服务端需要结构化日志 | 已设计（MVP） | JSON log |
+| `OPS-002` | 暴露基础健康检查接口 | 已设计（MVP） | `/healthz` 和 `/readyz` |
+| `OPS-003` | 记录关键错误、认证异常、连接异常、进程退出事件 | 已设计（MVP） | 统一事件模型 |
+| `OPS-004` | 提供最小化管理面板或诊断命令 | 已设计（后续） | MVP 使用 CLI/接口 |
+
+## 2. 存储策略
+
+MVP 使用 SQLite，原因如下：
+
+1. 部署简单，适合单机工具形态。
+2. 不需要单独安装数据库服务。
+3. 足以支持用户、登录态、会话元数据和审计日志。
+
+不推荐在 MVP 把终端原始输出全文持久化到数据库中。
+
+原因：
+
+- 输出数据量大
+- 敏感信息风险高
+- 查询价值低于存储成本
+- `tmux` 已能提供基本 scrollback
+
+## 3. 建议数据表
+
+### 3.1 `users`
+
+- `id`
+- `username`
+- `password_hash`
+- `role`
+- `created_at`
+- `updated_at`
+
+### 3.2 `auth_sessions`
+
+- `id`
+- `user_id`
+- `token_hash`
+- `created_at`
+- `last_seen_at`
+- `expires_at`
+- `revoked_at`
+
+### 3.3 `terminal_sessions`
+
+- `id`
+- `owner_user_id`
+- `display_name`
+- `status`
+- `cwd`
+- `shell`
+- `platform`
+- `tmux_session_name`
+- `created_at`
+- `last_attached_at`
+- `closed_at`
+- `exit_reason`
+
+### 3.4 `terminal_connections`
+
+- `id`
+- `terminal_session_id`
+- `user_id`
+- `connected_at`
+- `disconnected_at`
+- `disconnect_reason`
+
+### 3.5 `attach_tokens`
+
+- `id`
+- `terminal_session_id`
+- `user_id`
+- `token_hash`
+- `expires_at`
+- `used_at`
+
+### 3.6 `audit_logs`
+
+- `id`
+- `user_id`
+- `event_type`
+- `target_type`
+- `target_id`
+- `result`
+- `ip_address`
+- `user_agent`
+- `metadata_json`
+- `created_at`
+
+## 4. 日志模型
+
+### 4.1 日志分类
+
+- 应用日志
+- 认证日志
+- 会话生命周期日志
+- WebSocket 连接日志
+- 异常日志
+
+### 4.2 日志字段建议
+
+- `timestamp`
+- `level`
+- `event`
+- `request_id`
+- `user_id`
+- `session_id`
+- `connection_id`
+- `message`
+- `metadata`
+
+## 5. 健康检查
+
+### 5.1 `/healthz`
+
+返回服务进程是否存活。
+
+### 5.2 `/readyz`
+
+返回以下依赖是否正常：
+
+- SQLite 可读写
+- `tmux` 命令可执行
+- 会话管理器初始化完成
+
+## 6. 审计事件建议
+
+至少记录以下事件：
+
+- `auth.login.success`
+- `auth.login.failed`
+- `auth.logout`
+- `terminal.session.created`
+- `terminal.session.attached`
+- `terminal.session.detached`
+- `terminal.session.closed`
+- `terminal.session.exited`
+- `terminal.session.attach_failed`
+- `system.reconcile.completed`
+
+## 7. 数据保留策略
+
+- `auth_sessions` 过期会话定期清理
+- `attach_tokens` 短期保留后清理
+- `terminal_connections` 可按时间清理
+- `audit_logs` 保留周期可配置
+
+## 8. 升级路径
+
+后续若从单用户单机扩展到多用户或远程部署，可按以下方向演进：
+
+1. SQLite 抽象为 Repository 层。
+2. 切换至 PostgreSQL。
+3. 将结构化日志接入外部日志系统。
+4. 增加只读诊断页面或管理页面。

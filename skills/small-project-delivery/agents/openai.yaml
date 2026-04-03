@@ -1,0 +1,4 @@
+interface:
+  display_name: "Small Project Delivery"
+  short_description: "Lightweight workflow for small projects"
+  default_prompt: "Use $small-project-delivery to ship this small project quickly with a lightweight brief, todo list, acceptance checks, and notes."

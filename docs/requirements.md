@@ -1,0 +1,256 @@
+# 远程开发助手需求文档
+
+## 1. 文档说明
+
+- 文档目标：沉淀远程开发助手的产品需求、技术需求和范围边界
+- 当前版本：`v0.4`
+- 适用范围：macOS、Linux、Windows WSL
+- 文档结构：主文档维护需求总表，子文档维护详细需求项
+- 任务跟踪：活动任务位于 `docs/tasks/`，已归档任务位于 `docs/achieved_tasks/`
+
+### 1.1 状态定义
+
+为满足“每个需求都要有 ID 号和完成状态”，本需求文档统一使用以下状态：
+
+- `已确认（MVP）`：需求已确认，纳入第一版交付范围
+- `已确认（后续）`：需求已确认，但不纳入第一版交付
+- `暂缓`：需求已识别，但当前阶段不进入详细实现范围
+
+## 2. 项目目标与使用场景
+
+### 2.1 项目目标
+
+开发一个部署在本机环境中的远程开发助手，运行位置包括：
+
+- macOS 系统
+- Linux 系统
+- Windows 的 WSL 环境
+
+用户通过浏览器访问该系统后，可以安全地使用主机终端，并满足以下核心目标：
+
+1. 支持同时打开多个终端会话。
+2. 浏览器页面关闭、刷新或短时断线时，终端进程继续运行。
+3. 终端仅在用户手动关闭或 shell 自然退出时结束。
+4. 用户必须登录后才能访问页面和终端能力。
+
+### 2.2 典型场景
+
+1. 用户在本机启动远程开发助手服务。
+2. 用户通过本机或局域网浏览器访问服务地址。
+3. 用户登录后进入工作台。
+4. 用户创建多个终端会话执行不同任务。
+5. 浏览器关闭后，任务继续在后台终端中运行。
+6. 用户重新打开页面并登录后，可以继续附着到原有终端会话。
+
+### 2.3 核心约束
+
+- 浏览器连接生命周期不能等同于终端生命周期。
+- 所有终端能力必须处于认证和授权控制之下。
+- 第一阶段优先做单机闭环，不先追求复杂协作能力。
+
+## 3. 功能需求
+
+### 3.1 用户认证与访问控制
+
+| ID | 需求名称 | 状态 | 说明 | 子文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-F-01` | 用户认证与访问控制 | 已确认（MVP） | 用户需登录后才能访问页面、API 和终端连接 | [auth-and-access.md](./requirements/auth-and-access.md) |
+
+### 3.2 终端会话管理
+
+| ID | 需求名称 | 状态 | 说明 | 子文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-F-02` | 终端会话管理 | 已确认（MVP） | 支持创建、查询、恢复和关闭终端会话 | [terminal-session-and-lifecycle.md](./requirements/terminal-session-and-lifecycle.md) |
+
+### 3.3 多终端并发
+
+| ID | 需求名称 | 状态 | 说明 | 子文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-F-03` | 多终端并发 | 已确认（MVP） | 同一用户可同时管理多个相互隔离的终端会话 | [web-terminal-and-realtime.md](./requirements/web-terminal-and-realtime.md) |
+
+### 3.4 浏览器终端交互
+
+| ID | 需求名称 | 状态 | 说明 | 子文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-F-04` | 浏览器终端交互 | 已确认（MVP） | 浏览器内提供完整终端交互体验 | [web-terminal-and-realtime.md](./requirements/web-terminal-and-realtime.md) |
+
+### 3.5 断线重连与状态恢复
+
+| ID | 需求名称 | 状态 | 说明 | 子文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-F-05` | 断线重连与状态恢复 | 已确认（MVP） | 浏览器断线、刷新后可重新连接已有终端会话 | [web-terminal-and-realtime.md](./requirements/web-terminal-and-realtime.md) |
+
+### 3.6 终端生命周期控制
+
+| ID | 需求名称 | 状态 | 说明 | 子文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-F-06` | 终端生命周期控制 | 已确认（MVP） | 终端结束与连接断开必须明确区分 | [terminal-session-and-lifecycle.md](./requirements/terminal-session-and-lifecycle.md) |
+
+### 3.7 环境与执行上下文
+
+| ID | 需求名称 | 状态 | 说明 | 子文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-F-07` | 环境与执行上下文 | 已确认（MVP） | 支持平台差异、默认目录和默认 shell 配置 | [terminal-session-and-lifecycle.md](./requirements/terminal-session-and-lifecycle.md) |
+
+### 3.8 审计与日志
+
+| ID | 需求名称 | 状态 | 说明 | 子文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-F-08` | 审计与日志 | 已确认（MVP） | 记录关键操作事件和异常 | [storage-and-observability.md](./requirements/storage-and-observability.md) |
+
+## 4. 技术需求
+
+### 4.1 部署形态
+
+| ID | 需求名称 | 状态 | 说明 | 子文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-T-01` | 部署形态 | 已确认（MVP） | 支持 macOS、Linux、WSL 的单机部署与守护运行 | [deployment-and-platform.md](./requirements/deployment-and-platform.md) |
+
+### 4.2 总体架构
+
+| ID | 需求名称 | 状态 | 说明 | 子文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-T-02` | 总体架构 | 已确认（MVP） | 系统应拆分为前端、API、实时通信、会话管理、终端适配和存储层 | [system-architecture-constraints.md](./requirements/system-architecture-constraints.md) |
+
+### 4.3 终端实现要求
+
+| ID | 需求名称 | 状态 | 说明 | 子文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-T-03` | 终端实现要求 | 已确认（MVP） | 必须基于 PTY，支持浏览器连接与终端进程解耦 | [terminal-session-and-lifecycle.md](./requirements/terminal-session-and-lifecycle.md) |
+
+### 4.4 通信协议
+
+| ID | 需求名称 | 状态 | 说明 | 子文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-T-04` | 通信协议 | 已确认（MVP） | 管理动作用 HTTP，终端流使用 WebSocket | [web-terminal-and-realtime.md](./requirements/web-terminal-and-realtime.md) |
+
+### 4.5 认证与安全
+
+| ID | 需求名称 | 状态 | 说明 | 子文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-T-05` | 认证与安全 | 已确认（MVP） | 认证需覆盖页面、接口和终端流，具备基础安全能力 | [auth-and-access.md](./requirements/auth-and-access.md) |
+
+### 4.6 会话状态持久化
+
+| ID | 需求名称 | 状态 | 说明 | 子文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-T-06` | 会话状态持久化 | 已确认（MVP） | 保存终端元数据并支持断线后会话保留 | [storage-and-observability.md](./requirements/storage-and-observability.md) |
+
+### 4.7 进程与资源管理
+
+| ID | 需求名称 | 状态 | 说明 | 子文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-T-07` | 进程与资源管理 | 已确认（MVP） | 追踪终端进程状态并限制资源使用 | [terminal-session-and-lifecycle.md](./requirements/terminal-session-and-lifecycle.md) |
+
+### 4.8 跨平台兼容性
+
+| ID | 需求名称 | 状态 | 说明 | 子文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-T-08` | 跨平台兼容性 | 已确认（MVP） | 对 macOS、Linux、WSL 做路径、shell 和运行差异适配 | [deployment-and-platform.md](./requirements/deployment-and-platform.md) |
+
+### 4.9 前端技术要求
+
+| ID | 需求名称 | 状态 | 说明 | 子文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-T-09` | 前端技术要求 | 已确认（MVP） | 前端需支持终端模拟、多终端管理和错误反馈 | [web-terminal-and-realtime.md](./requirements/web-terminal-and-realtime.md) |
+
+### 4.10 可观测性与运维
+
+| ID | 需求名称 | 状态 | 说明 | 子文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-T-10` | 可观测性与运维 | 已确认（MVP） | 结构化日志、健康检查和诊断能力 | [storage-and-observability.md](./requirements/storage-and-observability.md) |
+
+## 5. 非功能需求
+
+### 5.1 可用性
+
+| ID | 需求名称 | 状态 | 说明 | 子文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-N-01` | 可用性 | 已确认（MVP） | 页面刷新后应快速恢复终端连接，交互应低延迟 | [web-terminal-and-realtime.md](./requirements/web-terminal-and-realtime.md) |
+
+### 5.2 稳定性
+
+| ID | 需求名称 | 状态 | 说明 | 子文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-N-02` | 稳定性 | 已确认（MVP） | 单个终端异常不能拖垮整个服务 | [terminal-session-and-lifecycle.md](./requirements/terminal-session-and-lifecycle.md) |
+
+### 5.3 安全性
+
+| ID | 需求名称 | 状态 | 说明 | 子文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-N-03` | 安全性 | 已确认（MVP） | 必须避免未授权访问主机终端与敏感信息泄露 | [auth-and-access.md](./requirements/auth-and-access.md) |
+
+### 5.4 可扩展性
+
+| ID | 需求名称 | 状态 | 说明 | 子文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-N-04` | 可扩展性 | 已确认（MVP） | 后续需可扩展文件管理、任务面板、AI 助手等能力 | [deployment-and-platform.md](./requirements/deployment-and-platform.md) |
+
+## 6. 范围边界
+
+### 6.1 当前阶段优先实现
+
+| ID | 需求名称 | 状态 | 说明 |
+| --- | --- | --- | --- |
+| `REQ-S-01` | MVP 交付范围 | 已确认（MVP） | 登录鉴权、单机部署、多终端会话、浏览器终端交互、断线重连、会话持久化 |
+
+### 6.2 当前阶段可暂缓
+
+| ID | 需求名称 | 状态 | 说明 |
+| --- | --- | --- | --- |
+| `REQ-S-02` | 非 MVP 范围 | 暂缓 | 第三方 SSO、多用户协作、命令审计回放、公网复杂安全策略 |
+
+## 7. 需求子文档
+
+- [auth-and-access.md](./requirements/auth-and-access.md)
+- [system-architecture-constraints.md](./requirements/system-architecture-constraints.md)
+- [terminal-session-and-lifecycle.md](./requirements/terminal-session-and-lifecycle.md)
+- [web-terminal-and-realtime.md](./requirements/web-terminal-and-realtime.md)
+- [storage-and-observability.md](./requirements/storage-and-observability.md)
+- [deployment-and-platform.md](./requirements/deployment-and-platform.md)
+
+## 8. 任务跟踪
+
+### 8.1 活动任务目录
+
+- [TASK_TEMPLATE.md](./tasks/TASK_TEMPLATE.md)
+- [deployment_and_platform_validation_20260403_071415.md](./tasks/deployment_and_platform_validation_20260403_071415.md)
+- [implementation_gap_analysis_20260403_231025.md](./tasks/implementation_gap_analysis_20260403_231025.md)
+- [verification_matrix_and_platform_plan_20260403_231026.md](./tasks/verification_matrix_and_platform_plan_20260403_231026.md)
+- [documentation_handoff_cleanup_20260403_231027.md](./tasks/documentation_handoff_cleanup_20260403_231027.md)
+
+### 8.2 已归档任务
+
+- [documentation_governance_bootstrap_20260403_071416.md](./achieved_tasks/documentation_governance_bootstrap_20260403_071416.md)
+- [service_runtime_foundation_20260403_071409.md](./achieved_tasks/service_runtime_foundation_20260403_071409.md)
+- [authentication_and_access_control_20260403_071410.md](./achieved_tasks/authentication_and_access_control_20260403_071410.md)
+- [terminal_session_manager_20260403_071411.md](./achieved_tasks/terminal_session_manager_20260403_071411.md)
+- [realtime_gateway_and_protocol_20260403_071412.md](./achieved_tasks/realtime_gateway_and_protocol_20260403_071412.md)
+- [web_terminal_workspace_20260403_071413.md](./achieved_tasks/web_terminal_workspace_20260403_071413.md)
+- [storage_logging_and_health_20260403_071414.md](./achieved_tasks/storage_logging_and_health_20260403_071414.md)
+- [workspace_file_mode_and_ui_refinements_20260404_001316.md](./achieved_tasks/workspace_file_mode_and_ui_refinements_20260404_001316.md)
+
+### 8.3 当前阶段进度
+
+- `TASK-002` 到 `TASK-007` 已完成并归档，MVP 主链路已经具备可运行基线
+- 当前活动任务扩展为 `TASK-008` 到 `TASK-011`，覆盖跨平台验证、现状差距分析、验证矩阵整理和文档收口
+- `TASK-008` 仍阻塞于 Linux / WSL 实机环境缺失，`TASK-009` 到 `TASK-011` 用于先完成分析与交付准备
+
+## 9. MVP 汇总
+
+第一版应至少满足以下高优先级需求：
+
+- 登录后才能访问工作台和终端能力
+- 支持创建、查看、重连和关闭多个终端会话
+- 页面关闭后终端继续运行
+- 页面刷新或断线后可恢复会话
+- 支持 macOS、Linux 和 WSL
+- 使用单机存储保存元数据和关键事件
+
+## 10. 需求结论
+
+本项目的核心需求不是“在网页里跑一个命令执行器”，而是“在受控访问前提下，把真实系统终端以可恢复、可并发、可管理的方式暴露到浏览器中”。因此需求重点始终围绕以下三点展开：
+
+1. 终端会话独立存活。
+2. 访问必须受鉴权保护。
+3. 单机 MVP 要尽快形成闭环。

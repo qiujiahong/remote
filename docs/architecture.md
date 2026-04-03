@@ -1,0 +1,330 @@
+# 远程开发助手系统架构设计
+
+## 1. 文档说明
+
+- 文档目标：基于 [requirements.md](./requirements.md) 输出系统架构设计
+- 当前版本：`v0.3`
+- 设计范围：单机部署、浏览器访问、登录鉴权、多终端会话、断线重连、macOS/Linux/WSL 支持
+- 推荐实现基线：`Web 前端 + API 服务 + WebSocket 网关 + 会话管理器 + tmux 会话后端 + SQLite`
+- 任务跟踪：活动任务位于 `docs/tasks/`，已归档任务位于 `docs/achieved_tasks/`
+
+## 2. 状态定义
+
+为满足“每个需求都要有 ID 号和完成状态”，本架构文档统一使用以下状态：
+
+- `已设计（MVP）`：已完成架构设计，纳入第一版实现
+- `已设计（后续）`：已完成架构设计，但不纳入第一版实现
+- `暂缓`：需求已识别，但当前版本不展开设计实现细节
+
+## 3. 架构目标
+
+系统需要优先满足以下目标：
+
+1. 浏览器关闭、刷新或短时断线时，终端会话继续运行。
+2. 同一用户可以并行管理多个终端会话。
+3. 所有终端能力都必须受登录鉴权保护。
+4. 在 macOS、Linux 和 WSL 中保持一致的使用方式。
+5. 先做单机单实例闭环，再为多用户和扩展能力预留接口。
+
+## 4. 需求总表
+
+下表是从需求文档抽取后的一级需求台账。详细子需求见后续子模块文档。
+
+| ID | 需求名称 | 来源 | 状态 | 对应文档 |
+| --- | --- | --- | --- | --- |
+| `REQ-F-01` | 用户认证与访问控制 | 3.1 | 已设计（MVP） | [auth-and-access.md](./architecture/auth-and-access.md) |
+| `REQ-F-02` | 终端会话管理 | 3.2 | 已设计（MVP） | [terminal-session-manager.md](./architecture/terminal-session-manager.md) |
+| `REQ-F-03` | 多终端并发 | 3.3 | 已设计（MVP） | [web-terminal-and-realtime.md](./architecture/web-terminal-and-realtime.md) |
+| `REQ-F-04` | 浏览器终端交互 | 3.4 | 已设计（MVP） | [web-terminal-and-realtime.md](./architecture/web-terminal-and-realtime.md) |
+| `REQ-F-05` | 断线重连与状态恢复 | 3.5 | 已设计（MVP） | [web-terminal-and-realtime.md](./architecture/web-terminal-and-realtime.md) |
+| `REQ-F-06` | 终端生命周期控制 | 3.6 | 已设计（MVP） | [terminal-session-manager.md](./architecture/terminal-session-manager.md) |
+| `REQ-F-07` | 环境与执行上下文 | 3.7 | 已设计（MVP） | [terminal-session-manager.md](./architecture/terminal-session-manager.md) |
+| `REQ-F-08` | 审计与日志 | 3.8 | 已设计（MVP） | [storage-and-observability.md](./architecture/storage-and-observability.md) |
+| `REQ-T-01` | 部署形态 | 4.1 | 已设计（MVP） | [deployment-and-runtime.md](./architecture/deployment-and-runtime.md) |
+| `REQ-T-02` | 总体架构 | 4.2 | 已设计（MVP） | [architecture.md](./architecture.md) |
+| `REQ-T-03` | 终端实现要求 | 4.3 | 已设计（MVP） | [terminal-session-manager.md](./architecture/terminal-session-manager.md) |
+| `REQ-T-04` | 通信协议 | 4.4 | 已设计（MVP） | [web-terminal-and-realtime.md](./architecture/web-terminal-and-realtime.md) |
+| `REQ-T-05` | 认证与安全 | 4.5 | 已设计（MVP） | [auth-and-access.md](./architecture/auth-and-access.md) |
+| `REQ-T-06` | 会话状态持久化 | 4.6 | 已设计（MVP） | [storage-and-observability.md](./architecture/storage-and-observability.md) |
+| `REQ-T-07` | 进程与资源管理 | 4.7 | 已设计（MVP） | [terminal-session-manager.md](./architecture/terminal-session-manager.md) |
+| `REQ-T-08` | 跨平台兼容性 | 4.8 | 已设计（MVP） | [deployment-and-runtime.md](./architecture/deployment-and-runtime.md) |
+| `REQ-T-09` | 前端技术要求 | 4.9 | 已设计（MVP） | [web-terminal-and-realtime.md](./architecture/web-terminal-and-realtime.md) |
+| `REQ-T-10` | 可观测性与运维 | 4.10 | 已设计（MVP） | [storage-and-observability.md](./architecture/storage-and-observability.md) |
+| `REQ-N-01` | 可用性 | 5.1 | 已设计（MVP） | [web-terminal-and-realtime.md](./architecture/web-terminal-and-realtime.md) |
+| `REQ-N-02` | 稳定性 | 5.2 | 已设计（MVP） | [terminal-session-manager.md](./architecture/terminal-session-manager.md) |
+| `REQ-N-03` | 安全性 | 5.3 | 已设计（MVP） | [auth-and-access.md](./architecture/auth-and-access.md) |
+| `REQ-N-04` | 可扩展性 | 5.4 | 已设计（MVP） | [deployment-and-runtime.md](./architecture/deployment-and-runtime.md) |
+| `REQ-S-01` | 当前阶段优先实现范围 | 6.1 | 已设计（MVP） | [architecture.md](./architecture.md) |
+| `REQ-S-02` | 当前阶段暂缓范围 | 6.2 | 暂缓 | [architecture.md](./architecture.md) |
+
+## 5. 总体架构
+
+### 5.1 组件图
+
+```text
++--------------------------- Browser ---------------------------+
+| Login Page | Session Sidebar | Terminal Tabs | xterm.js UI   |
++-------------------------+--------------------+---------------+
+                          | HTTPS / WebSocket
+                          v
++--------------------- Remote Dev Assistant --------------------+
+|  API Router  |  Auth Service  |  Attach Token Service        |
+|  Session API |  WebSocket Gateway | Audit Logger             |
+|---------------------------------------------------------------|
+|  Terminal Session Manager                                     |
+|  - session registry                                           |
+|  - lifecycle control                                          |
+|  - bridge PTY manager                                         |
+|---------------------------------------------------------------|
+|  Tmux Adapter                                                 |
+|  - create session                                             |
+|  - attach bridge                                              |
+|  - kill session                                               |
+|  - state reconcile                                            |
++------------------------+------------------+-------------------+
+                         |                  |
+                         v                  v
+                 +---------------+   +------------------+
+                 | tmux server   |   | SQLite database  |
+                 | shell session |   | users/sessions   |
+                 | detached run  |   | logs/metadata    |
+                 +---------------+   +------------------+
+```
+
+### 5.2 核心设计原则
+
+1. 终端生命周期与浏览器连接解耦。
+2. 控制面和数据面分离。
+控制面指登录、会话创建、会话列表、关闭会话等 HTTP API。
+数据面指终端输入输出、resize、状态推送等 WebSocket 流。
+3. 单机优先，但模块边界明确。
+4. 默认不持久化终端原始输出内容，只保存元数据和审计事件。
+5. 通过 `tmux` 作为会话后端，优先解决断线保活和重连恢复问题。
+
+## 6. 核心组件设计
+
+### 6.1 Web 前端
+
+- 提供登录页、终端工作台、会话列表、多终端标签页。
+- 使用终端模拟组件渲染 shell 交互界面。
+- 通过 HTTP API 管理会话，通过 WebSocket 连接终端流。
+
+### 6.2 API 与鉴权层
+
+- 负责登录、登出、会话校验、Attach Token 生成。
+- 保护所有受限页面、HTTP API 和终端连接入口。
+- 在 MVP 中采用服务端 Session + 安全 Cookie。
+
+### 6.3 WebSocket 终端网关
+
+- 建立浏览器与终端桥接 PTY 的双向流。
+- 接收输入、resize、心跳、断线重连等消息。
+- 将终端输出和状态事件推送到前端。
+
+### 6.4 Terminal Session Manager
+
+- 负责创建、关闭、查询、恢复终端会话。
+- 维护会话状态机和桥接连接状态。
+- 负责用户会话与底层 `tmux` 会话的映射。
+
+### 6.5 Tmux Adapter
+
+- 底层真实 shell 不直接绑定到 WebSocket。
+- 每个“终端会话”对应一个独立的 `tmux session`。
+- 浏览器连接时，服务端启动一个短生命周期桥接 PTY，执行 `tmux attach-session -t <session>`。
+- 浏览器断开时，只关闭桥接 PTY，不关闭 `tmux session`。
+
+这是本架构的核心决策，因为它天然支持：
+
+- 网页关闭后终端仍运行
+- 页面刷新后重新附着
+- 同一终端会话的多次连接
+- 服务重启后的会话重新发现与恢复
+
+### 6.6 存储与日志层
+
+- 使用 SQLite 保存用户、登录态、终端元数据、审计事件。
+- 不将终端输出全文写入数据库，避免性能和隐私问题。
+- 终端历史滚动内容由 `tmux` 的 pane history 保存。
+
+## 7. 关键设计决策
+
+### 7.1 终端后端选择
+
+推荐默认实现为 `tmux backend`，而不是“单纯把 PTY 进程保存在应用内存中”。
+
+原因：
+
+1. 浏览器断开不影响终端运行。
+2. 终端会话天然支持 detach / attach。
+3. Web 服务重启后仍有机会恢复既有会话。
+4. macOS、Linux、WSL 均可统一工作。
+
+### 7.2 鉴权模型
+
+- 浏览器先通过账号密码登录。
+- 服务端签发 Session Cookie。
+- 前端在创建终端连接前，先通过受保护 HTTP API 获取一次性 `attach token`。
+- WebSocket 握手同时校验 Cookie 和 `attach token`。
+
+这样可以避免“仅凭 Cookie 直接连终端流”带来的权限边界不清问题。
+
+### 7.3 数据持久化策略
+
+- SQLite 用于元数据和审计日志。
+- `tmux` 用于终端会话的运行态持久化。
+- 两者组合起来，共同覆盖“会话元数据”和“真实终端状态”。
+
+### 7.4 跨平台策略
+
+- macOS 与 Linux 直接运行本地服务。
+- WSL 在 Linux 子系统内运行服务。
+- 浏览器可以是本机浏览器，也可以通过端口转发访问。
+- 路径处理、默认 shell、守护方式按 OS 适配。
+
+## 8. 核心流程
+
+### 8.1 登录流程
+
+1. 用户访问受保护页面，被重定向到登录页。
+2. 用户提交账号密码。
+3. Auth Service 验证凭证并创建 Session。
+4. 浏览器获得 Session Cookie，进入工作台。
+
+### 8.2 创建终端流程
+
+1. 前端调用 `POST /api/sessions`。
+2. Session Manager 生成会话 ID 与元数据。
+3. Tmux Adapter 创建新的 `tmux session`，设置默认目录、shell、环境变量。
+4. 数据库写入会话记录，状态切换为 `RUNNING`。
+5. 前端申请 `attach token` 并建立 WebSocket。
+
+### 8.3 终端连接流程
+
+1. 前端用 `attach token` 建立 WebSocket。
+2. Gateway 校验登录态和目标会话权限。
+3. Bridge PTY 启动 `tmux attach-session`。
+4. 浏览器输入输出与 Bridge PTY 双向转发。
+5. 断线时仅销毁 Bridge PTY。
+
+### 8.4 页面刷新或重连流程
+
+1. 前端重新加载工作台。
+2. 通过 `GET /api/sessions` 取回当前会话列表。
+3. 用户选择已有会话，重新申请 `attach token`。
+4. Gateway 重新创建 Bridge PTY 并附着到现有 `tmux session`。
+
+### 8.5 手动关闭终端流程
+
+1. 用户发起关闭会话。
+2. Session Manager 先标记会话为 `CLOSING`。
+3. 关闭所有活动 Bridge PTY。
+4. Tmux Adapter 执行 `tmux kill-session`。
+5. 数据库状态更新为 `EXITED`。
+
+## 9. 会话状态模型
+
+会话建议使用以下状态：
+
+- `CREATING`
+- `RUNNING`
+- `DETACHED`
+- `ATTACHING`
+- `CLOSING`
+- `EXITED`
+- `ERROR`
+
+说明：
+
+- `RUNNING`：终端存在，且至少有一个桥接连接或可被附着
+- `DETACHED`：终端仍在运行，但当前无浏览器连接
+- `EXITED`：shell 或手动关闭导致会话结束
+- `ERROR`：创建、附着或恢复过程中出现异常
+
+## 10. 子模块文档
+
+- [auth-and-access.md](./architecture/auth-and-access.md)
+- [web-terminal-and-realtime.md](./architecture/web-terminal-and-realtime.md)
+- [terminal-session-manager.md](./architecture/terminal-session-manager.md)
+- [storage-and-observability.md](./architecture/storage-and-observability.md)
+- [deployment-and-runtime.md](./architecture/deployment-and-runtime.md)
+
+## 11. 需求追踪矩阵
+
+| 一级需求 ID | 关键实现模块 | 关键设计点 |
+| --- | --- | --- |
+| `REQ-F-01` | Auth Service, Session Store | 登录、登出、页面与 API 保护、Attach Token |
+| `REQ-F-02` | Session Manager, Tmux Adapter | 创建、查询、恢复、关闭终端会话 |
+| `REQ-F-03` | Web App, Session Manager | 多终端标签页、列表、并发隔离 |
+| `REQ-F-04` | Web App, WebSocket Gateway | 终端渲染、输入输出、resize |
+| `REQ-F-05` | WebSocket Gateway, Tmux Adapter | 断线重连、重新附着、状态恢复 |
+| `REQ-F-06` | Session Manager | 手动关闭、退出感知、状态区分 |
+| `REQ-F-07` | Tmux Adapter, Runtime Config | shell、cwd、env、平台差异 |
+| `REQ-F-08` | Audit Logger, SQLite | 关键事件与异常审计 |
+| `REQ-T-01` | Runtime Packaging | 单机部署、守护启动 |
+| `REQ-T-02` | 整体模块划分 | 前端、API、WebSocket、Session、Tmux、存储 |
+| `REQ-T-03` | Tmux Backend | PTY 真实交互、detach/attach |
+| `REQ-T-04` | HTTP + WebSocket | 控制流和数据流拆分 |
+| `REQ-T-05` | Auth + Security | Cookie、鉴权中间件、限流、HTTPS |
+| `REQ-T-06` | SQLite + Tmux | 元数据与运行态双持久化 |
+| `REQ-T-07` | Resource Guard | 数量限制、异常恢复、输出控制 |
+| `REQ-T-08` | Platform Adapter | macOS/Linux/WSL 适配 |
+| `REQ-T-09` | Frontend Terminal UI | xterm.js、状态反馈、桌面浏览器支持 |
+| `REQ-T-10` | Logging + Health | 结构化日志、健康检查、诊断 |
+| `REQ-N-01` | Gateway + Frontend | 快速恢复与低延迟交互 |
+| `REQ-N-02` | Tmux + Isolation | 单会话故障隔离、后台持续运行 |
+| `REQ-N-03` | Auth Boundary | 未授权访问拦截、敏感信息保护 |
+| `REQ-N-04` | Module Boundary | 后续可扩展文件、任务、AI 能力 |
+
+## 12. 实施任务映射
+
+| 任务 ID | 任务名称 | 状态 | 主要关联模块 | 任务文档 |
+| --- | --- | --- | --- | --- |
+| `TASK-001` | 文档治理与任务体系初始化 | 已归档 | 需求治理、架构治理、任务流转 | [documentation_governance_bootstrap_20260403_071416.md](./achieved_tasks/documentation_governance_bootstrap_20260403_071416.md) |
+| `TASK-002` | 服务基础骨架与运行时初始化 | 已归档 | API 入口、配置、日志、健康检查 | [service_runtime_foundation_20260403_071409.md](./achieved_tasks/service_runtime_foundation_20260403_071409.md) |
+| `TASK-003` | 登录鉴权与访问控制实现 | 已归档 | Auth Service, Session Store | [authentication_and_access_control_20260403_071410.md](./achieved_tasks/authentication_and_access_control_20260403_071410.md) |
+| `TASK-004` | 终端会话管理与 tmux 集成实现 | 已归档 | Session Manager, Tmux Adapter | [terminal_session_manager_20260403_071411.md](./achieved_tasks/terminal_session_manager_20260403_071411.md) |
+| `TASK-005` | 实时终端网关与协议实现 | 已归档 | WebSocket Gateway, Bridge PTY | [realtime_gateway_and_protocol_20260403_071412.md](./achieved_tasks/realtime_gateway_and_protocol_20260403_071412.md) |
+| `TASK-006` | 前端工作台与多终端界面实现 | 已归档 | Web App, Terminal UI | [web_terminal_workspace_20260403_071413.md](./achieved_tasks/web_terminal_workspace_20260403_071413.md) |
+| `TASK-007` | 存储、日志与健康检查实现 | 已归档 | SQLite, Audit Logger, Health | [storage_logging_and_health_20260403_071414.md](./achieved_tasks/storage_logging_and_health_20260403_071414.md) |
+| `TASK-008` | 部署打包与跨平台验证 | 阻塞 | Runtime Packaging, Platform Adapter | [deployment_and_platform_validation_20260403_071415.md](./tasks/deployment_and_platform_validation_20260403_071415.md) |
+| `TASK-009` | 现状盘点与需求差距分析 | 进行中 | 需求对齐、阶段差距、任务重排 | [implementation_gap_analysis_20260403_231025.md](./tasks/implementation_gap_analysis_20260403_231025.md) |
+| `TASK-010` | 验证矩阵与跨平台补测计划 | 待开始 | 验证矩阵、平台补测计划 | [verification_matrix_and_platform_plan_20260403_231026.md](./tasks/verification_matrix_and_platform_plan_20260403_231026.md) |
+| `TASK-011` | 交付文档收口与操作指引整理 | 进行中 | README、主文档索引、交接文档 | [documentation_handoff_cleanup_20260403_231027.md](./tasks/documentation_handoff_cleanup_20260403_231027.md) |
+| `TASK-012` | 工作台文件模式与交互优化实现 | 已归档 | Web App, File API, Auth Dialog | [workspace_file_mode_and_ui_refinements_20260404_001316.md](./achieved_tasks/workspace_file_mode_and_ui_refinements_20260404_001316.md) |
+
+## 13. 当前阶段范围
+
+### 13.1 纳入 MVP
+
+- 单用户登录
+- 本机单实例部署
+- 浏览器终端工作台
+- 多终端会话管理
+- 断线重连与重新附着
+- SQLite 元数据存储
+- `tmux` 会话持久化
+- macOS / Linux / WSL 支持
+
+当前实现进度：
+
+- macOS 本地 MVP 主链路已打通
+- 登录、建会话、WebSocket attach、detach、手动 close 已完成验证
+- 当前工作阶段已从核心实现切换为分析、验证与交付收口
+- Linux / WSL 的实机部署验证仍待完成，验证矩阵和文档收口作为并行工作推进
+
+### 13.2 暂缓到后续版本
+
+- 第三方 SSO
+- 多用户协作
+- 终端输出审计回放
+- 公网场景下的复杂安全策略
+
+## 14. 设计结论
+
+本系统最关键的架构结论是：
+
+1. 终端会话必须由服务端托管，不能绑在浏览器连接上。
+2. 使用 `tmux` 作为终端运行后端，是满足“页面关闭终端不关闭”要求的最直接方案。
+3. 使用 HTTP 负责管理动作，使用 WebSocket 负责终端流，是最清晰的控制面/数据面拆分。
+4. 使用 SQLite 存元数据、`tmux` 存运行态，可以在 MVP 阶段以较低复杂度形成闭环。

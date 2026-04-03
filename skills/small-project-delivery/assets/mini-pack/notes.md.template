@@ -1,0 +1,11 @@
+# __TITLE__ Notes
+
+## Session
+
+- Slug: __SLUG__
+- Mode: __MODE__
+- Created: __CREATED_AT__
+
+## Progress
+
+Add entries with `scripts/mini_session.py checkpoint`.

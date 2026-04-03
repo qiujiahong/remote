@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <key>Label</key>
+    <string>com.remote.devassistant</string>
+
+    <key>ProgramArguments</key>
+    <array>
+      <string>/bin/sh</string>
+      <string>__APP_DIR__/scripts/run_macos_service.sh</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>__APP_DIR__</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+      <key>PATH</key>
+      <string>__PATH__</string>
+      <key>NODE_ENV</key>
+      <string>production</string>
+      <key>RDA_HOST</key>
+      <string>127.0.0.1</string>
+      <key>RDA_PORT</key>
+      <string>3000</string>
+      <key>RDA_DATABASE_PATH</key>
+      <string>__RUNTIME_DIR__/app.sqlite</string>
+      <key>RDA_RUNTIME_DIR</key>
+      <string>__RUNTIME_DIR__</string>
+      <key>RDA_TMUX_BINARY</key>
+      <string>__TMUX_BINARY__</string>
+      <key>RDA_TMUX_SOCKET_PATH</key>
+      <string>__RUNTIME_DIR__/tmux.sock</string>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>__RUNTIME_DIR__/logs/launchd.stdout.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>__RUNTIME_DIR__/logs/launchd.stderr.log</string>
+  </dict>
+</plist>
