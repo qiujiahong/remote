@@ -28,9 +28,10 @@ function createServiceFixture() {
       defaultWorkdir: workspaceRoot,
     },
     sessionManager: {
-      assertOwnedSession: (userId, sessionId) => {
+      assertSessionPermission: (userId, sessionId, permissionKey) => {
         assert.equal(userId, 'user-1');
         assert.equal(sessionId, 'session-1');
+        assert.match(permissionKey, /^files\./);
         return session;
       },
       reconcileSessionState: (value) => value,

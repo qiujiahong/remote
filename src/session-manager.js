@@ -1,6 +1,12 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const {
+  fullTerminalAccessPermissions,
+  normalizeTerminalAccessPermissions,
+  parseTerminalAccessJson,
+  stringifyTerminalAccessPermissions,
+} = require('./permissions');
 const { createId } = require('./security');
 const { cleanupWorkspaceSandbox, prepareWorkspaceSandbox } = require('./workspace-sandbox');
 
@@ -16,8 +22,153 @@ class TerminalSessionManager {
   }
 
   listSessions(userId) {
-    const sessions = this.db.listTerminalSessionsForUser(userId);
-    return sessions.map((session) => this.reconcileSessionState(session));
+    const sessions = [];
+    const ownedSessions = this.db.listTerminalSessionsForUser(userId);
+    const ownedSessionIds = new Set();
+
+    for (const session of ownedSessions) {
+      ownedSessionIds.add(session.id);
+      sessions.push({
+        ...session,
+        access: {
+          isOwner: true,
+          shared: false,
+          permissions: fullTerminalAccessPermissions(),
+        },
+      });
+    }
+
+    for (const grant of this.db.listTerminalAccessGrantsForUser(userId)) {
+      if (ownedSessionIds.has(grant.terminalSessionId)) {
+        continue;
+      }
+      const permissions = parseTerminalAccessJson(grant.permissionsJson);
+      if (!hasAnyTerminalAccess(permissions)) {
+        continue;
+      }
+      const session = this.db.getTerminalSessionById(grant.terminalSessionId);
+      if (!session) {
+        continue;
+      }
+      sessions.push({
+        ...session,
+        access: {
+          isOwner: false,
+          shared: true,
+          permissions,
+        },
+      });
+    }
+
+    return sessions
+      .map((session) => {
+        const reconciled = this.reconcileSessionState(session);
+        return {
+          ...reconciled,
+          access: session.access,
+        };
+      })
+      .sort(compareSessionsByCreatedAtDesc);
+  }
+
+  listSessionsForPermissionConfig(targetUserId) {
+    const grantsBySessionId = new Map(
+      this.db.listTerminalAccessGrantsForUser(targetUserId)
+        .map((grant) => [grant.terminalSessionId, parseTerminalAccessJson(grant.permissionsJson)]),
+    );
+
+    return this.db.listAllTerminalSessions()
+      .map((session) => {
+        const reconciled = this.reconcileSessionState(session);
+        const isOwner = session.ownerUserId === targetUserId;
+        const permissions = isOwner
+          ? fullTerminalAccessPermissions()
+          : normalizeTerminalAccessPermissions(grantsBySessionId.get(session.id));
+        return {
+          ...reconciled,
+          ownerUsername: session.ownerUsername,
+          access: {
+            isOwner,
+            shared: !isOwner && hasAnyTerminalAccess(permissions),
+            permissions,
+          },
+        };
+      })
+      .sort(compareSessionsByCreatedAtDesc);
+  }
+
+  updateTerminalAccess({ actorUserId, targetUserId, grants, context }) {
+    const targetUser = this.db.getUserById(targetUserId);
+    if (!targetUser) {
+      const error = new Error('User not found');
+      error.statusCode = 404;
+      error.code = 'USER_NOT_FOUND';
+      throw error;
+    }
+
+    const nextGrants = new Map();
+    for (const grant of Array.isArray(grants) ? grants : []) {
+      const sessionId = String(grant?.sessionId || '').trim();
+      if (!sessionId) {
+        continue;
+      }
+
+      const session = this.db.getTerminalSessionById(sessionId);
+      if (!session) {
+        const error = new Error('Terminal session not found');
+        error.statusCode = 404;
+        error.code = 'SESSION_NOT_FOUND';
+        throw error;
+      }
+
+      if (session.ownerUserId === targetUserId) {
+        nextGrants.set(sessionId, null);
+        continue;
+      }
+
+      const permissions = normalizeTerminalAccessPermissions(grant.permissions);
+      nextGrants.set(sessionId, hasAnyTerminalAccess(permissions) ? permissions : null);
+    }
+
+    const existingGrants = this.db.listTerminalAccessGrantsForUser(targetUserId);
+    const now = new Date().toISOString();
+
+    for (const grant of existingGrants) {
+      const nextPermissions = nextGrants.get(grant.terminalSessionId);
+      if (nextPermissions) {
+        continue;
+      }
+      this.db.deleteTerminalAccessGrant(grant.terminalSessionId, targetUserId);
+    }
+
+    for (const [sessionId, permissions] of nextGrants.entries()) {
+      if (!permissions) {
+        this.db.deleteTerminalAccessGrant(sessionId, targetUserId);
+        continue;
+      }
+
+      this.db.upsertTerminalAccessGrant({
+        terminalSessionId: sessionId,
+        userId: targetUserId,
+        permissionsJson: stringifyTerminalAccessPermissions(permissions),
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    this.authService.writeAuditLog({
+      userId: actorUserId,
+      context,
+      eventType: 'terminal.access.updated',
+      targetType: 'user',
+      targetId: String(targetUserId),
+      result: 'success',
+      metadata: {
+        sessionCount: [...nextGrants.values()].filter(Boolean).length,
+      },
+    });
+
+    return this.listSessionsForPermissionConfig(targetUserId);
   }
 
   createSession({ userId, displayName, cwd, shell, startupCommand, context }) {
@@ -84,7 +235,7 @@ class TerminalSessionManager {
   }
 
   updateSessionConfig({ userId, sessionId, displayName, cwd, shell, startupCommand, context }) {
-    const session = this.reconcileSessionState(this.assertOwnedSession(userId, sessionId));
+    const session = this.reconcileSessionState(this.assertSessionPermission(userId, sessionId, 'terminal.configure'));
     if (session.status === 'RUNNING') {
       const error = new Error('Please detach from the terminal before editing its config');
       error.statusCode = 400;
@@ -122,7 +273,7 @@ class TerminalSessionManager {
   }
 
   restartSession({ userId, sessionId, context }) {
-    const session = this.reconcileSessionState(this.assertOwnedSession(userId, sessionId));
+    const session = this.reconcileSessionState(this.assertSessionPermission(userId, sessionId, 'terminal.configure'));
     if (!['EXITED', 'ERROR'].includes(session.status)) {
       return session;
     }
@@ -158,7 +309,7 @@ class TerminalSessionManager {
   }
 
   createAttachToken({ userId, sessionId, context }) {
-    const session = this.assertOwnedSession(userId, sessionId);
+    const session = this.assertSessionPermission(userId, sessionId, 'terminal.connect');
     const reconciled = this.reconcileSessionState(session);
     if (reconciled.status === 'EXITED' || reconciled.status === 'ERROR') {
       const error = new Error('Terminal session is not attachable');
@@ -175,7 +326,7 @@ class TerminalSessionManager {
   }
 
   closeSession({ userId, sessionId, context }) {
-    const session = this.assertOwnedSession(userId, sessionId);
+    const session = this.assertSessionPermission(userId, sessionId, 'terminal.close');
     this.db.updateTerminalSessionState(session.id, {
       status: 'CLOSING',
     });
@@ -209,7 +360,7 @@ class TerminalSessionManager {
   }
 
   deleteSession({ userId, sessionId, context }) {
-    const session = this.reconcileSessionState(this.assertOwnedSession(userId, sessionId));
+    const session = this.reconcileSessionState(this.assertSessionPermission(userId, sessionId, 'terminal.delete'));
     if (!['EXITED', 'ERROR'].includes(session.status)) {
       const error = new Error('Please end the terminal before deleting it');
       error.statusCode = 400;
@@ -230,7 +381,7 @@ class TerminalSessionManager {
   }
 
   openLiveConnection({ userId, sessionId, cols, rows, context, onData, onExit, onError }) {
-    const session = this.reconcileSessionState(this.assertOwnedSession(userId, sessionId));
+    const session = this.reconcileSessionState(this.assertSessionPermission(userId, sessionId, 'terminal.connect'));
     if (session.status === 'EXITED' || session.status === 'ERROR') {
       const error = new Error('Terminal session already exited');
       error.statusCode = 410;
@@ -309,6 +460,64 @@ class TerminalSessionManager {
     }
 
     return session;
+  }
+
+  getSessionAccess(userId, sessionId) {
+    const session = this.db.getTerminalSessionById(sessionId);
+    if (!session) {
+      const error = new Error('Terminal session not found');
+      error.statusCode = 404;
+      error.code = 'SESSION_NOT_FOUND';
+      throw error;
+    }
+
+    if (session.ownerUserId === userId) {
+      return {
+        session,
+        access: {
+          isOwner: true,
+          shared: false,
+          permissions: fullTerminalAccessPermissions(),
+        },
+      };
+    }
+
+    const grant = this.db.getTerminalAccessGrant(sessionId, userId);
+    if (!grant) {
+      const error = new Error('Terminal session not found');
+      error.statusCode = 404;
+      error.code = 'SESSION_NOT_FOUND';
+      throw error;
+    }
+
+    const permissions = parseTerminalAccessJson(grant.permissionsJson);
+    if (!hasAnyTerminalAccess(permissions)) {
+      const error = new Error('Terminal session not found');
+      error.statusCode = 404;
+      error.code = 'SESSION_NOT_FOUND';
+      throw error;
+    }
+
+    return {
+      session,
+      access: {
+        isOwner: false,
+        shared: true,
+        permissions,
+      },
+    };
+  }
+
+  assertSessionPermission(userId, sessionId, permissionKey) {
+    const { session, access } = this.getSessionAccess(userId, sessionId);
+    if (!permissionKey || access.isOwner || access.permissions?.[permissionKey]) {
+      return session;
+    }
+
+    const error = new Error('Permission denied for this terminal');
+    error.statusCode = 403;
+    error.code = 'PERMISSION_DENIED';
+    throw error;
   }
 
   reconcileSessionState(session) {
@@ -439,6 +648,14 @@ function resolveExistingDirectory(candidate, fallback) {
     return candidate;
   }
   return fallback;
+}
+
+function hasAnyTerminalAccess(permissions) {
+  return Object.values(permissions || {}).some(Boolean);
+}
+
+function compareSessionsByCreatedAtDesc(left, right) {
+  return Date.parse(right.createdAt || 0) - Date.parse(left.createdAt || 0);
 }
 
 module.exports = {

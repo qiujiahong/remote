@@ -259,7 +259,20 @@
                   <select id="permissions-user-select" name="userId"></select>
                 </label>
                 <p id="permission-management-status" class="session-meta"></p>
-                <div id="permission-grid" class="permission-grid"></div>
+                <div class="settings-block">
+                  <div class="settings-block-header">
+                    <h4>全局权限</h4>
+                    <p class="session-meta">控制该用户是否具备终端、文件和系统配置的基础能力。</p>
+                  </div>
+                  <div id="permission-grid" class="permission-grid"></div>
+                </div>
+                <div class="settings-block">
+                  <div class="settings-block-header">
+                    <h4>终端访问授权</h4>
+                    <p class="session-meta">按终端配置可访问范围，以及该终端对应的终端/文件明细权限。</p>
+                  </div>
+                  <div id="terminal-access-grid" class="terminal-access-grid"></div>
+                </div>
                 <div class="session-modal-actions">
                   <button id="permission-save" type="submit">保存权限</button>
                 </div>

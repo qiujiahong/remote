@@ -15,7 +15,7 @@ class FileService {
   }
 
   listDirectory({ userId, sessionId, targetPath, context }) {
-    const session = this.assertSession(userId, sessionId);
+    const session = this.assertSession(userId, sessionId, 'files.view');
     const workspaceRoot = resolveWorkspaceRoot(session.cwd || this.config.defaultWorkdir);
     const directoryPath = resolveWorkspacePath(targetPath, workspaceRoot);
     const stat = readStat(directoryPath);
@@ -63,7 +63,7 @@ class FileService {
   }
 
   uploadFile({ userId, sessionId, directoryPath, fileName, content, context }) {
-    const session = this.assertSession(userId, sessionId);
+    const session = this.assertSession(userId, sessionId, 'files.upload');
     const workspaceRoot = resolveWorkspaceRoot(session.cwd || this.config.defaultWorkdir);
     const targetDirectory = resolveWorkspacePath(directoryPath, workspaceRoot);
     const directoryStat = readStat(targetDirectory);
@@ -111,7 +111,7 @@ class FileService {
   }
 
   getDownloadFile({ userId, sessionId, targetPath, context }) {
-    const session = this.assertSession(userId, sessionId);
+    const session = this.assertSession(userId, sessionId, 'files.download');
     const workspaceRoot = resolveWorkspaceRoot(session.cwd || this.config.defaultWorkdir);
     const filePath = resolveWorkspacePath(targetPath, workspaceRoot);
     const stat = readStat(filePath);
@@ -141,7 +141,7 @@ class FileService {
   }
 
   renameEntry({ userId, sessionId, targetPath, nextName, context }) {
-    const session = this.assertSession(userId, sessionId);
+    const session = this.assertSession(userId, sessionId, 'files.rename');
     const workspaceRoot = resolveWorkspaceRoot(session.cwd || this.config.defaultWorkdir);
     const entryPath = resolveWorkspacePath(targetPath, workspaceRoot);
     readStat(entryPath);
@@ -188,7 +188,7 @@ class FileService {
   }
 
   deleteEntry({ userId, sessionId, targetPath, context }) {
-    const session = this.assertSession(userId, sessionId);
+    const session = this.assertSession(userId, sessionId, 'files.delete');
     const workspaceRoot = resolveWorkspaceRoot(session.cwd || this.config.defaultWorkdir);
     const entryPath = resolveWorkspacePath(targetPath, workspaceRoot);
     if (samePath(entryPath, workspaceRoot)) {
@@ -233,7 +233,7 @@ class FileService {
     });
   }
 
-  assertSession(userId, sessionId) {
+  assertSession(userId, sessionId, permissionKey) {
     if (!sessionId) {
       const error = new Error('Session id is required for file mode');
       error.statusCode = 400;
@@ -241,7 +241,7 @@ class FileService {
       throw error;
     }
 
-    const session = this.sessionManager.assertOwnedSession(userId, sessionId);
+    const session = this.sessionManager.assertSessionPermission(userId, sessionId, permissionKey);
     const reconciled = this.sessionManager.reconcileSessionState(session);
     if (['EXITED', 'ERROR'].includes(reconciled.status)) {
       const error = new Error('Terminal session already ended');

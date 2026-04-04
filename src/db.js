@@ -70,6 +70,17 @@ class AppDatabase {
         FOREIGN KEY (user_id) REFERENCES users(id)
       );
 
+      CREATE TABLE IF NOT EXISTS terminal_access_grants (
+        terminal_session_id TEXT NOT NULL,
+        user_id INTEGER NOT NULL,
+        permissions_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (terminal_session_id, user_id),
+        FOREIGN KEY (terminal_session_id) REFERENCES terminal_sessions(id) ON DELETE CASCADE,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+
       CREATE TABLE IF NOT EXISTS audit_logs (
         id TEXT PRIMARY KEY,
         user_id INTEGER,
@@ -329,6 +340,30 @@ class AppDatabase {
     `).all(userId);
   }
 
+  listAllTerminalSessions() {
+    return this.db.prepare(`
+      SELECT
+        s.id,
+        s.owner_user_id AS ownerUserId,
+        s.display_name AS displayName,
+        s.status,
+        s.cwd,
+        s.shell,
+        s.startup_command AS startupCommand,
+        s.platform,
+        s.tmux_session_name AS tmuxSessionName,
+        s.created_at AS createdAt,
+        s.last_attached_at AS lastAttachedAt,
+        s.closed_at AS closedAt,
+        s.exit_reason AS exitReason,
+        s.active_connection_count AS activeConnectionCount,
+        u.username AS ownerUsername
+      FROM terminal_sessions s
+      JOIN users u ON u.id = s.owner_user_id
+      ORDER BY s.created_at DESC
+    `).all();
+  }
+
   getTerminalSessionById(id) {
     return this.db.prepare(`
       SELECT
@@ -349,6 +384,62 @@ class AppDatabase {
       FROM terminal_sessions
       WHERE id = ?
     `).get(id);
+  }
+
+  getTerminalAccessGrant(terminalSessionId, userId) {
+    return this.db.prepare(`
+      SELECT
+        terminal_session_id AS terminalSessionId,
+        user_id AS userId,
+        permissions_json AS permissionsJson,
+        created_at AS createdAt,
+        updated_at AS updatedAt
+      FROM terminal_access_grants
+      WHERE terminal_session_id = ?
+        AND user_id = ?
+    `).get(terminalSessionId, userId);
+  }
+
+  listTerminalAccessGrantsForUser(userId) {
+    return this.db.prepare(`
+      SELECT
+        terminal_session_id AS terminalSessionId,
+        user_id AS userId,
+        permissions_json AS permissionsJson,
+        created_at AS createdAt,
+        updated_at AS updatedAt
+      FROM terminal_access_grants
+      WHERE user_id = ?
+      ORDER BY updated_at DESC, terminal_session_id ASC
+    `).all(userId);
+  }
+
+  upsertTerminalAccessGrant(record) {
+    this.db.prepare(`
+      INSERT INTO terminal_access_grants (
+        terminal_session_id, user_id, permissions_json, created_at, updated_at
+      )
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(terminal_session_id, user_id) DO UPDATE SET
+        permissions_json = excluded.permissions_json,
+        updated_at = excluded.updated_at
+    `).run(
+      record.terminalSessionId,
+      record.userId,
+      record.permissionsJson,
+      record.createdAt,
+      record.updatedAt,
+    );
+
+    return this.getTerminalAccessGrant(record.terminalSessionId, record.userId);
+  }
+
+  deleteTerminalAccessGrant(terminalSessionId, userId) {
+    this.db.prepare(`
+      DELETE FROM terminal_access_grants
+      WHERE terminal_session_id = ?
+        AND user_id = ?
+    `).run(terminalSessionId, userId);
   }
 
   countActiveTerminalSessions(userId) {
@@ -381,6 +472,11 @@ class AppDatabase {
   deleteTerminalSession(id) {
     this.db.prepare(`
       DELETE FROM attach_tokens
+      WHERE terminal_session_id = ?
+    `).run(id);
+
+    this.db.prepare(`
+      DELETE FROM terminal_access_grants
       WHERE terminal_session_id = ?
     `).run(id);
 

@@ -23,7 +23,7 @@ const {
   serveStaticFile,
   setCookie,
 } = require('./http-utils');
-const { getPermissionCatalog, hasPermission } = require('./permissions');
+const { getPermissionCatalog, getTerminalAccessCatalog, hasPermission } = require('./permissions');
 const { getWorkspaceSandboxStatus } = require('./workspace-sandbox');
 const { createTerminalGateway } = require('./websocket-gateway');
 
@@ -331,6 +331,19 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      if (method === 'GET' && url.pathname === '/api/admin/terminal-access') {
+        assertPermission(auth.user, 'system.managePermissions', 'Permission configuration permission is required');
+        const targetUserId = Number.parseInt(url.searchParams.get('userId') || '', 10);
+        if (!Number.isInteger(targetUserId)) {
+          sendJson(res, 400, { error: 'USER_ID_REQUIRED', message: 'Valid user id is required' });
+          return;
+        }
+        sendJson(res, 200, {
+          sessions: sessionManager.listSessionsForPermissionConfig(targetUserId),
+        });
+        return;
+      }
+
       if (method === 'POST' && url.pathname === '/api/admin/users') {
         assertPermission(auth.user, 'system.manageUsers', 'User configuration permission is required');
         const body = await readJsonBody(req);
@@ -372,6 +385,20 @@ const server = http.createServer(async (req, res) => {
           targetUserId: Number.parseInt(adminPermissionMatch[1], 10),
         });
         sendJson(res, 200, { user });
+        return;
+      }
+
+      const adminTerminalAccessMatch = url.pathname.match(/^\/api\/admin\/users\/(\d+)\/terminal-access$/);
+      if (method === 'PATCH' && adminTerminalAccessMatch) {
+        assertPermission(auth.user, 'system.managePermissions', 'Permission configuration permission is required');
+        const body = await readJsonBody(req);
+        const sessions = sessionManager.updateTerminalAccess({
+          actorUserId: auth.user.id,
+          context,
+          grants: body.grants,
+          targetUserId: Number.parseInt(adminTerminalAccessMatch[1], 10),
+        });
+        sendJson(res, 200, { sessions });
         return;
       }
 
@@ -477,6 +504,7 @@ function runtimeStatus() {
     defaultWorkdir: config.defaultWorkdir,
     maxTerminalSessionsPerUser: config.maxTerminalSessionsPerUser,
     permissionCatalog: getPermissionCatalog(),
+    terminalAccessCatalog: getTerminalAccessCatalog(),
     tmuxAvailable: tmuxAdapter.isAvailable(),
     workspaceSandbox: getWorkspaceSandboxStatus(config),
   };

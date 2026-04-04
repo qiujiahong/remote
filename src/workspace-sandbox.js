@@ -189,6 +189,12 @@ function buildZshRc(workspaceRoot) {
   const quotedRoot = shellQuote(workspaceRoot);
   return `typeset -gr RDA_WORKSPACE_ROOT_ABS=${quotedRoot}
 
+bindkey -e
+bindkey '^[[A' up-line-or-history
+bindkey '^[[OA' up-line-or-history
+bindkey '^[[B' down-line-or-history
+bindkey '^[[OB' down-line-or-history
+
 _rda_workspace_recover() {
   builtin cd -- "$RDA_WORKSPACE_ROOT_ABS" 2>/dev/null || return 1
 }
@@ -234,6 +240,11 @@ function buildBashRc(workspaceRoot) {
   const quotedRoot = shellQuote(workspaceRoot);
   return `RDA_WORKSPACE_ROOT_ABS=${quotedRoot}
 
+bind '"\\e[A": previous-history'
+bind '"\\eOA": previous-history'
+bind '"\\e[B": next-history'
+bind '"\\eOB": next-history'
+
 __rda_workspace_recover() {
   builtin cd -- "$RDA_WORKSPACE_ROOT_ABS" 2>/dev/null || return 1
 }
@@ -278,6 +289,11 @@ popd() {
 function buildFishRc(workspaceRoot) {
   const quotedRoot = shellQuote(workspaceRoot);
   return `set -gx RDA_WORKSPACE_ROOT_ABS ${quotedRoot}
+
+bind \\e\\[A up-or-search
+bind \\eOA up-or-search
+bind \\e\\[B down-or-search
+bind \\eOB down-or-search
 
 function __rda_workspace_recover
   builtin cd -- "$RDA_WORKSPACE_ROOT_ABS" 2>/dev/null

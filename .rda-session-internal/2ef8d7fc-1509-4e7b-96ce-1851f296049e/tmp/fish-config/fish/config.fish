@@ -1,5 +1,10 @@
 set -gx RDA_WORKSPACE_ROOT_ABS '/Users/jgdt/Desktop/codes/remote'
 
+bind \e\[A up-or-search
+bind \eOA up-or-search
+bind \e\[B down-or-search
+bind \eOB down-or-search
+
 function __rda_workspace_recover
   builtin cd -- "$RDA_WORKSPACE_ROOT_ABS" 2>/dev/null
 end

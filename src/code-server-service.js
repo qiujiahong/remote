@@ -83,7 +83,7 @@ class CodeServerService {
   }
 
   closeEditorSession({ userId, sessionId, context }) {
-    const session = this.sessionManager.assertOwnedSession(userId, sessionId);
+    const session = this.sessionManager.assertSessionPermission(userId, sessionId, 'terminal.editor');
     const stopped = this.stopSessionEditor(sessionId, 'user_closed');
 
     this.authService.writeAuditLog({
@@ -207,7 +207,7 @@ class CodeServerService {
   }
 
   assertLiveSession(userId, sessionId) {
-    const session = this.sessionManager.assertOwnedSession(userId, sessionId);
+    const session = this.sessionManager.assertSessionPermission(userId, sessionId, 'terminal.editor');
     const reconciled = this.sessionManager.reconcileSessionState(session);
     if (['EXITED', 'ERROR'].includes(reconciled.status)) {
       const error = new Error('Terminal session already ended');

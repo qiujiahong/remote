@@ -94,9 +94,11 @@ MVP 推荐布局：
 - `PATCH /api/files/rename`
 - `DELETE /api/files`
 - `GET /api/admin/users`
+- `GET /api/admin/terminal-access`
 - `POST /api/admin/users`
 - `PATCH /api/admin/users/{id}`
 - `PATCH /api/admin/users/{id}/permissions`
+- `PATCH /api/admin/users/{id}/terminal-access`
 - `POST /api/editor/sessions/{id}/open`
 - `POST /api/editor/sessions/{id}/close`
 
@@ -145,6 +147,8 @@ MVP 推荐布局：
 - `lastAttachedAt`
 - `workingDirectory`
 - `shell`
+- `access.permissions`
+- `access.isOwner`
 
 ### 5.2 标签页行为
 

@@ -1,5 +1,11 @@
 typeset -gr RDA_WORKSPACE_ROOT_ABS='/Users/jgdt/Desktop/codes/remote'
 
+bindkey -e
+bindkey '^[[A' up-line-or-history
+bindkey '^[[OA' up-line-or-history
+bindkey '^[[B' down-line-or-history
+bindkey '^[[OB' down-line-or-history
+
 _rda_workspace_recover() {
   builtin cd -- "$RDA_WORKSPACE_ROOT_ABS" 2>/dev/null || return 1
 }

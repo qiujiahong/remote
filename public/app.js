@@ -28,6 +28,9 @@
       loadingUsers: false,
       permissionStatusMessage: '',
       selectedUserId: '',
+      terminalAccessLoadedUserId: '',
+      terminalAccessLoading: false,
+      terminalAccessSessions: [],
       userEditStatusMessage: '',
       userStatusMessage: '',
       users: [],
@@ -89,6 +92,7 @@
     settingsTabs: [...document.querySelectorAll('[data-settings-tab]')],
     systemSettingsButton: document.querySelector('#system-settings-button'),
     tabBar: document.querySelector('#tab-bar'),
+    terminalAccessGrid: document.querySelector('#terminal-access-grid'),
     terminalStage: document.querySelector('#terminal-stage'),
     terminalHost: document.querySelector('#terminal-host'),
     terminalModeButton: document.querySelector('#terminal-mode-button'),
@@ -246,6 +250,9 @@
     state.settings.loadingUsers = false;
     state.settings.permissionStatusMessage = '';
     state.settings.selectedUserId = '';
+    state.settings.terminalAccessLoadedUserId = '';
+    state.settings.terminalAccessLoading = false;
+    state.settings.terminalAccessSessions = [];
     state.settings.userEditStatusMessage = '';
     state.settings.userStatusMessage = '';
     state.settings.users = [];
@@ -313,7 +320,14 @@
   async function loadSessions() {
     const response = await api('/api/sessions');
     state.sessions = response.sessions;
+    const visibleSessionIds = new Set(state.sessions.map((session) => session.id));
+    for (const sessionId of [...state.tabs.keys()]) {
+      if (!visibleSessionIds.has(sessionId)) {
+        closeTab(sessionId, { preserveSession: false });
+      }
+    }
     renderRuntimeStatus();
+    renderWorkspaceCapabilities();
     renderSessions();
 
     if (state.activeSessionId && !state.sessions.find((session) => session.id === state.activeSessionId)) {
@@ -337,7 +351,7 @@
 
   function renderWorkspaceCapabilities() {
     const canCreateTerminal = hasClientPermission('terminal.create');
-    const canViewFiles = hasClientPermission('files.view');
+    const canViewFiles = hasActiveSessionPermission('files.view');
 
     elements.newSessionButton.disabled = !canCreateTerminal;
     elements.fileModeButton.disabled = !canViewFiles;
@@ -388,7 +402,7 @@
 
       const openButton = document.createElement('button');
       openButton.textContent = getOpenButtonLabel(session.id);
-      openButton.disabled = !hasClientPermission('terminal.connect');
+      openButton.disabled = !canOpenSession(session);
       openButton.addEventListener('click', () => {
         openSession(session.id).catch((error) => window.alert(error.message));
       });
@@ -397,7 +411,7 @@
       const editButton = document.createElement('button');
       editButton.className = 'secondary';
       editButton.textContent = '配置';
-      editButton.disabled = !hasClientPermission('terminal.configure');
+      editButton.disabled = !hasSessionPermission(session, 'terminal.configure');
       editButton.addEventListener('click', () => {
         editSessionConfig(session.id).catch((error) => window.alert(error.message));
       });
@@ -407,7 +421,7 @@
         const closeButton = document.createElement('button');
         closeButton.className = 'secondary';
         closeButton.textContent = '结束';
-        closeButton.disabled = !hasClientPermission('terminal.close');
+        closeButton.disabled = !hasSessionPermission(session, 'terminal.close');
         closeButton.addEventListener('click', async () => {
           if (!window.confirm(`确定结束终端 ${session.displayName} 吗？`)) {
             return;
@@ -429,7 +443,7 @@
         const deleteButton = document.createElement('button');
         deleteButton.className = 'secondary danger';
         deleteButton.textContent = '删除';
-        deleteButton.disabled = !hasClientPermission('terminal.delete');
+        deleteButton.disabled = !hasSessionPermission(session, 'terminal.delete');
         deleteButton.addEventListener('click', async () => {
           if (!window.confirm(`确定删除终端 ${session.displayName} 吗？`)) {
             return;
@@ -483,7 +497,6 @@
   }
 
   async function openSession(sessionId) {
-    requireClientPermission('terminal.connect', '当前账号没有连接终端的权限');
     const existing = state.tabs.get(sessionId);
     if (existing) {
       activateTab(sessionId);
@@ -499,9 +512,13 @@
     }
 
     if (['EXITED', 'ERROR'].includes(session.status)) {
+      requireClientPermission('terminal.create', '当前账号没有重开终端的权限');
+      requireSessionPermission(session, 'terminal.configure', '当前账号没有重开该终端的权限');
       const response = await api(`/api/sessions/${sessionId}/restart`, { method: 'POST' });
       await loadSessions();
       session = response.session;
+    } else {
+      requireSessionPermission(session, 'terminal.connect', '当前账号没有连接该终端的权限');
     }
 
     const panel = document.createElement('section');
@@ -912,8 +929,8 @@
   }
 
   async function openFileMode(targetPath = '', { persist = true } = {}) {
-    requireClientPermission('files.view', '当前账号没有文件浏览权限');
     const sessionId = requireActiveSessionId();
+    requireSessionPermission(getSessionById(sessionId), 'files.view', '当前账号没有文件浏览权限');
     await bindFileBrowserToSession(sessionId, targetPath || getPreferredFilePath(sessionId));
     state.workspaceMode = 'files';
     renderWorkspaceMode();
@@ -934,7 +951,7 @@
 
   function renderWorkspaceMode() {
     const isFileMode = state.workspaceMode === 'files';
-    const canViewFiles = hasClientPermission('files.view');
+    const canViewFiles = hasActiveSessionPermission('files.view');
     const showFilePanel = canViewFiles && isFileMode;
 
     elements.terminalModeButton.classList.toggle('active', !isFileMode);
@@ -1107,12 +1124,12 @@
       { separator: true },
       {
         label: '上传文件',
-        disabled: !hasClientPermission('files.upload'),
+        disabled: !hasBoundFileSessionPermission('files.upload'),
         action: () => triggerFileUpload(),
       },
       {
         label: 'VS Code 打开',
-        disabled: !canUseEditor(),
+        disabled: !canUseEditor(boundSession),
         action: () => openInEditor({
           path: state.fileBrowser.currentPath,
           targetType: 'directory',
@@ -1120,7 +1137,7 @@
       },
       {
         label: '关闭 VS Code',
-        disabled: !canUseEditor() || !boundSession?.editorOpen,
+        disabled: !canUseEditor(boundSession) || !boundSession?.editorOpen,
         action: () => closeEditorForCurrentSession().catch((error) => window.alert(error.message)),
       },
     ];
@@ -1140,7 +1157,7 @@
         },
         {
           label: 'VS Code 打开',
-          disabled: !entry.path || !canUseEditor(),
+          disabled: !entry.path || !canUseEditor(getBoundFileSession()),
           action: () => openInEditor({
             path: entry.path,
             targetType: 'directory',
@@ -1162,7 +1179,7 @@
       });
       items.push({
         label: 'VS Code 打开',
-        disabled: !canUseEditor(),
+        disabled: !canUseEditor(getBoundFileSession()),
         action: () => openInEditor({
           path: entry.path,
           targetType: 'directory',
@@ -1171,12 +1188,12 @@
     } else {
       items.push({
         label: '下载文件',
-        disabled: !hasClientPermission('files.download'),
+        disabled: !hasBoundFileSessionPermission('files.download'),
         action: () => downloadFile(entry),
       });
       items.push({
         label: 'VS Code 打开',
-        disabled: !canUseEditor(),
+        disabled: !canUseEditor(getBoundFileSession()),
         action: () => openInEditor({
           path: entry.path,
           targetType: 'file',
@@ -1188,12 +1205,12 @@
       { separator: true },
       {
         label: '修改文件名',
-        disabled: !hasClientPermission('files.rename'),
+        disabled: !hasBoundFileSessionPermission('files.rename'),
         action: () => renameEntry(entry).catch((error) => window.alert(error.message)),
       },
       {
         label: '删除',
-        disabled: !hasClientPermission('files.delete'),
+        disabled: !hasBoundFileSessionPermission('files.delete'),
         action: () => deleteEntry(entry).catch((error) => window.alert(error.message)),
       },
       { separator: true },
@@ -1280,7 +1297,7 @@
   }
 
   function triggerFileUpload() {
-    if (!hasClientPermission('files.upload')) {
+    if (!hasBoundFileSessionPermission('files.upload')) {
       window.alert('当前账号没有上传文件的权限');
       return;
     }
@@ -1346,7 +1363,7 @@
   }
 
   async function handleFileUploadSelected(event) {
-    requireClientPermission('files.upload', '当前账号没有上传文件的权限');
+    requireSessionPermission(getBoundFileSession(), 'files.upload', '当前账号没有上传文件的权限');
     const files = [...(event.target.files || [])];
     if (files.length === 0) {
       return;
@@ -1404,7 +1421,7 @@
   }
 
   async function renameEntry(entry) {
-    requireClientPermission('files.rename', '当前账号没有重命名文件的权限');
+    requireSessionPermission(getBoundFileSession(), 'files.rename', '当前账号没有重命名文件的权限');
     const nextName = window.prompt('输入新的文件名', entry.name);
     if (!nextName || nextName === entry.name) {
       return;
@@ -1423,7 +1440,7 @@
   }
 
   async function deleteEntry(entry) {
-    requireClientPermission('files.delete', '当前账号没有删除文件的权限');
+    requireSessionPermission(getBoundFileSession(), 'files.delete', '当前账号没有删除文件的权限');
     if (!window.confirm(`确定删除 ${entry.name} 吗？`)) {
       return;
     }
@@ -1440,7 +1457,7 @@
   }
 
   function downloadFile(entry) {
-    requireClientPermission('files.download', '当前账号没有下载文件的权限');
+    requireSessionPermission(getBoundFileSession(), 'files.download', '当前账号没有下载文件的权限');
     const params = new URLSearchParams({
       path: entry.path,
       sessionId: requireBoundFileSessionId(),
@@ -1454,8 +1471,8 @@
   }
 
   async function openInEditor({ path: targetPath, targetType }) {
-    requireClientPermission('terminal.editor', '当前账号没有使用 VS Code 的权限');
     const sessionId = requireBoundFileSessionId();
+    requireSessionPermission(getSessionById(sessionId), 'terminal.editor', '当前账号没有使用 VS Code 的权限');
     const result = await api(`/api/editor/sessions/${sessionId}/open`, {
       method: 'POST',
       body: JSON.stringify({
@@ -1480,7 +1497,7 @@
   }
 
   async function closeEditorForSession(sessionId, { closeWindow = true, showAlert = false } = {}) {
-    requireClientPermission('terminal.editor', '当前账号没有使用 VS Code 的权限');
+    requireSessionPermission(getSessionById(sessionId), 'terminal.editor', '当前账号没有使用 VS Code 的权限');
     await api(`/api/editor/sessions/${sessionId}/close`, {
       method: 'POST',
     });
@@ -1609,22 +1626,71 @@
     renderFileBrowser();
   }
 
-  function canUseEditor() {
-    return Boolean(state.runtime?.editor?.available) && hasClientPermission('terminal.editor');
-  }
-
   function getBoundFileSession() {
     return state.sessions.find((item) => item.id === state.fileBrowser.sessionId) || null;
+  }
+
+  function getSessionById(sessionId) {
+    return state.sessions.find((item) => item.id === sessionId) || null;
+  }
+
+  function getActiveSessionRecord() {
+    return getSessionById(state.activeSessionId);
   }
 
   function hasClientPermission(permissionKey) {
     return Boolean(state.me?.permissions?.[permissionKey]);
   }
 
+  function hasSessionPermission(session, permissionKey) {
+    if (!session) {
+      return false;
+    }
+    return hasClientPermission(permissionKey) && Boolean(session.access?.permissions?.[permissionKey]);
+  }
+
+  function hasActiveSessionPermission(permissionKey) {
+    return hasSessionPermission(getActiveSessionRecord(), permissionKey);
+  }
+
+  function hasBoundFileSessionPermission(permissionKey) {
+    return hasSessionPermission(getBoundFileSession(), permissionKey);
+  }
+
   function requireClientPermission(permissionKey, message) {
     if (!hasClientPermission(permissionKey)) {
       throw new Error(message || '当前账号没有执行该操作的权限');
     }
+  }
+
+  function requireSessionPermission(session, permissionKey, message) {
+    requireClientPermission(permissionKey, message);
+    if (hasSessionPermission(session, permissionKey)) {
+      return;
+    }
+    throw new Error(message || '当前账号没有执行该操作的权限');
+  }
+
+  function canOpenSession(session) {
+    if (!session) {
+      return false;
+    }
+    if (['EXITED', 'ERROR'].includes(session.status)) {
+      return hasClientPermission('terminal.create') && Boolean(session.access?.permissions?.['terminal.configure']);
+    }
+    return hasSessionPermission(session, 'terminal.connect');
+  }
+
+  function canUseEditor(session = getBoundFileSession() || getActiveSessionRecord()) {
+    return Boolean(state.runtime?.editor?.available) && hasSessionPermission(session, 'terminal.editor');
+  }
+
+  function globalPermissionFieldName(permissionKey) {
+    return `global:${permissionKey}`;
+  }
+
+  function terminalAccessFieldName(sessionId, permissionKey) {
+    return `access:${sessionId}:${permissionKey}`;
   }
 
   async function refreshCurrentUser() {
@@ -1634,6 +1700,9 @@
     renderWorkspaceCapabilities();
     renderWorkspaceMode();
     renderSessions();
+    if (state.settings.activeTab === 'permissions' && canManagePermissions()) {
+      await ensureTerminalAccessLoaded({ force: true });
+    }
   }
 
   async function api(url, options = {}) {
@@ -1833,6 +1902,43 @@
       state.settings.loadingUsers = false;
       renderSettingsModal();
     }
+
+    if (state.settings.activeTab === 'permissions') {
+      await ensureTerminalAccessLoaded({ force: true });
+    }
+  }
+
+  async function ensureTerminalAccessLoaded({ force = false } = {}) {
+    if (state.settings.activeTab !== 'permissions' || !canManagePermissions()) {
+      state.settings.terminalAccessSessions = [];
+      state.settings.terminalAccessLoadedUserId = '';
+      renderSettingsModal();
+      return;
+    }
+
+    const targetUserId = String(state.settings.selectedUserId || '');
+    if (!targetUserId) {
+      state.settings.terminalAccessSessions = [];
+      state.settings.terminalAccessLoadedUserId = '';
+      renderSettingsModal();
+      return;
+    }
+
+    if (!force && !state.settings.terminalAccessLoading && state.settings.terminalAccessLoadedUserId === targetUserId) {
+      renderSettingsModal();
+      return;
+    }
+
+    state.settings.terminalAccessLoading = true;
+    renderSettingsModal();
+    try {
+      const response = await api(`/api/admin/terminal-access?userId=${encodeURIComponent(targetUserId)}`);
+      state.settings.terminalAccessSessions = response.sessions || [];
+      state.settings.terminalAccessLoadedUserId = targetUserId;
+    } finally {
+      state.settings.terminalAccessLoading = false;
+      renderSettingsModal();
+    }
   }
 
   function renderSettingsModal() {
@@ -1977,6 +2083,7 @@
     elements.permissionsUserSelect.disabled = !canEditPermissions || users.length === 0;
     elements.permissionSave.disabled = !canEditPermissions || users.length === 0;
     elements.permissionGrid.innerHTML = '';
+    elements.terminalAccessGrid.innerHTML = '';
     elements.permissionsUserSelect.innerHTML = users
       .map((user) => `<option value="${escapeHtml(String(user.id))}">${escapeHtml(user.username)} (${escapeHtml(user.role)})</option>`)
       .join('');
@@ -1988,7 +2095,11 @@
     elements.permissionsUserSelect.onchange = () => {
       state.settings.selectedUserId = elements.permissionsUserSelect.value;
       state.settings.permissionStatusMessage = '';
-      renderSettingsModal();
+      state.settings.terminalAccessLoadedUserId = '';
+      ensureTerminalAccessLoaded({ force: true }).catch((error) => {
+        state.settings.permissionStatusMessage = error.message;
+        renderSettingsModal();
+      });
     };
 
     if (!canEditPermissions) {
@@ -2001,7 +2112,9 @@
       return;
     }
 
-    elements.permissionManagementStatus.textContent = state.settings.permissionStatusMessage;
+    elements.permissionManagementStatus.textContent = state.settings.terminalAccessLoading
+      ? '正在加载终端访问授权...'
+      : state.settings.permissionStatusMessage;
 
     const selectedUser = users.find((user) => String(user.id) === String(state.settings.selectedUserId));
     if (!selectedUser) {
@@ -2021,7 +2134,7 @@
         const row = document.createElement('label');
         row.className = 'permission-row';
         row.innerHTML = `
-          <input type="checkbox" name="${escapeHtml(definition.key)}" ${selectedUser.permissions?.[definition.key] ? 'checked' : ''}>
+          <input type="checkbox" name="${escapeHtml(globalPermissionFieldName(definition.key))}" ${selectedUser.permissions?.[definition.key] ? 'checked' : ''}>
           <div>
             <strong>${escapeHtml(definition.label)}</strong>
             <span>${escapeHtml(definition.description)}</span>
@@ -2032,6 +2145,89 @@
 
       group.append(title, list);
       elements.permissionGrid.append(group);
+    }
+
+    renderTerminalAccessGrid(selectedUser);
+  }
+
+  function renderTerminalAccessGrid(selectedUser) {
+    const sessions = state.settings.terminalAccessSessions || [];
+    const accessCatalog = state.runtime?.terminalAccessCatalog || [];
+    elements.terminalAccessGrid.innerHTML = '';
+
+    const intro = document.createElement('p');
+    intro.className = 'session-meta';
+    intro.textContent = '终端共享按终端逐项授权。全局权限决定功能上限，这里的终端级权限决定该用户能操作哪些终端与文件。';
+    elements.terminalAccessGrid.append(intro);
+
+    if (state.settings.terminalAccessLoading) {
+      const loading = document.createElement('p');
+      loading.className = 'session-meta';
+      loading.textContent = '正在加载终端访问授权...';
+      elements.terminalAccessGrid.append(loading);
+      return;
+    }
+
+    if (sessions.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'session-meta';
+      empty.textContent = '当前没有可配置终端。';
+      elements.terminalAccessGrid.append(empty);
+      return;
+    }
+
+    for (const session of sessions) {
+      const card = document.createElement('article');
+      card.className = 'terminal-access-card';
+
+      const header = document.createElement('div');
+      header.className = 'terminal-access-header';
+      header.innerHTML = `
+        <div>
+          <strong>${escapeHtml(session.displayName)}</strong>
+          <span>${escapeHtml(session.status)} · 所有者 ${escapeHtml(session.ownerUsername || '—')}</span>
+        </div>
+        <span class="terminal-access-cwd">${escapeHtml(session.cwd)}</span>
+      `;
+
+      const body = document.createElement('div');
+      body.className = 'terminal-access-body';
+
+      if (session.access?.isOwner) {
+        const ownerNote = document.createElement('p');
+        ownerNote.className = 'session-meta';
+        ownerNote.textContent = `${selectedUser.username} 是该终端所有者，终端级明细权限默认视为全部可用。`;
+        body.append(ownerNote);
+      } else {
+        for (const category of ['terminal', 'files']) {
+          const group = document.createElement('section');
+          group.className = 'terminal-access-group';
+          const title = document.createElement('h4');
+          title.textContent = category === 'terminal' ? '终端权限' : '文件权限';
+          const list = document.createElement('div');
+          list.className = 'terminal-access-list';
+
+          for (const definition of accessCatalog.filter((item) => item.category === category)) {
+            const row = document.createElement('label');
+            row.className = 'terminal-access-row';
+            row.innerHTML = `
+              <input
+                type="checkbox"
+                name="${escapeHtml(terminalAccessFieldName(session.id, definition.key))}"
+                ${session.access?.permissions?.[definition.key] ? 'checked' : ''}
+              >
+              <span>${escapeHtml(definition.label)}</span>
+            `;
+            list.append(row);
+          }
+
+          group.append(title, list);
+          body.append(group);
+        }
+      }
+
+      card.append(header, body);
+      elements.terminalAccessGrid.append(card);
     }
   }
 
@@ -2091,15 +2287,33 @@
 
     const permissions = {};
     for (const definition of state.runtime?.permissionCatalog || []) {
-      permissions[definition.key] = Boolean(elements.permissionForm.elements[definition.key]?.checked);
+      permissions[definition.key] = Boolean(elements.permissionForm.elements[globalPermissionFieldName(definition.key)]?.checked);
     }
 
     await api(`/api/admin/users/${targetId}/permissions`, {
       method: 'PATCH',
       body: JSON.stringify({ permissions }),
     });
-    state.settings.permissionStatusMessage = '权限已更新';
+    const grants = (state.settings.terminalAccessSessions || []).map((session) => {
+      const sessionPermissions = {};
+      for (const definition of state.runtime?.terminalAccessCatalog || []) {
+        sessionPermissions[definition.key] = Boolean(
+          elements.permissionForm.elements[terminalAccessFieldName(session.id, definition.key)]?.checked,
+        );
+      }
+      return {
+        permissions: sessionPermissions,
+        sessionId: session.id,
+      };
+    });
+
+    await api(`/api/admin/users/${targetId}/terminal-access`, {
+      method: 'PATCH',
+      body: JSON.stringify({ grants }),
+    });
+    state.settings.permissionStatusMessage = '全局权限和终端访问授权已更新';
     await ensureSettingsUsersLoaded({ force: true });
+    await ensureTerminalAccessLoaded({ force: true });
     await refreshCurrentUser();
   }
 

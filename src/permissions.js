@@ -80,6 +80,9 @@ const PERMISSION_DEFINITIONS = [
 ];
 
 const PERMISSION_KEYS = PERMISSION_DEFINITIONS.map((item) => item.key);
+const TERMINAL_ACCESS_DEFINITIONS = PERMISSION_DEFINITIONS
+  .filter((item) => ['terminal', 'files'].includes(item.category) && item.key !== 'terminal.create');
+const TERMINAL_ACCESS_KEYS = TERMINAL_ACCESS_DEFINITIONS.map((item) => item.key);
 const ROLE_OPTIONS = ['admin', 'member'];
 
 function defaultPermissionsForRole(role) {
@@ -116,6 +119,26 @@ function normalizePermissions(input, role = 'member') {
   return normalized;
 }
 
+function defaultTerminalAccessPermissions() {
+  return Object.fromEntries(TERMINAL_ACCESS_KEYS.map((key) => [key, false]));
+}
+
+function fullTerminalAccessPermissions() {
+  return Object.fromEntries(TERMINAL_ACCESS_KEYS.map((key) => [key, true]));
+}
+
+function normalizeTerminalAccessPermissions(input) {
+  const defaults = defaultTerminalAccessPermissions();
+  const source = (input && typeof input === 'object') ? input : {};
+  const normalized = {};
+
+  for (const key of TERMINAL_ACCESS_KEYS) {
+    normalized[key] = source[key] === undefined ? Boolean(defaults[key]) : Boolean(source[key]);
+  }
+
+  return normalized;
+}
+
 function parsePermissionsJson(rawValue, role = 'member') {
   if (!rawValue) {
     return defaultPermissionsForRole(role);
@@ -128,8 +151,24 @@ function parsePermissionsJson(rawValue, role = 'member') {
   }
 }
 
+function parseTerminalAccessJson(rawValue) {
+  if (!rawValue) {
+    return defaultTerminalAccessPermissions();
+  }
+
+  try {
+    return normalizeTerminalAccessPermissions(JSON.parse(rawValue));
+  } catch (error) {
+    return defaultTerminalAccessPermissions();
+  }
+}
+
 function stringifyPermissions(permissions, role = 'member') {
   return JSON.stringify(normalizePermissions(permissions, role));
+}
+
+function stringifyTerminalAccessPermissions(permissions) {
+  return JSON.stringify(normalizeTerminalAccessPermissions(permissions));
 }
 
 function sanitizeUserRecord(user) {
@@ -156,15 +195,27 @@ function getPermissionCatalog() {
   return PERMISSION_DEFINITIONS.map((definition) => ({ ...definition }));
 }
 
+function getTerminalAccessCatalog() {
+  return TERMINAL_ACCESS_DEFINITIONS.map((definition) => ({ ...definition }));
+}
+
 module.exports = {
+  TERMINAL_ACCESS_DEFINITIONS,
+  TERMINAL_ACCESS_KEYS,
   PERMISSION_DEFINITIONS,
   PERMISSION_KEYS,
   ROLE_OPTIONS,
   defaultPermissionsForRole,
+  defaultTerminalAccessPermissions,
+  fullTerminalAccessPermissions,
   getPermissionCatalog,
+  getTerminalAccessCatalog,
   hasPermission,
   normalizePermissions,
+  normalizeTerminalAccessPermissions,
   parsePermissionsJson,
+  parseTerminalAccessJson,
   sanitizeUserRecord,
   stringifyPermissions,
+  stringifyTerminalAccessPermissions,
 };

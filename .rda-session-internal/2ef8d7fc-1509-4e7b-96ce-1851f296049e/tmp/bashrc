@@ -1,5 +1,10 @@
 RDA_WORKSPACE_ROOT_ABS='/Users/jgdt/Desktop/codes/remote'
 
+bind '"\e[A": previous-history'
+bind '"\eOA": previous-history'
+bind '"\e[B": next-history'
+bind '"\eOB": next-history'
+
 __rda_workspace_recover() {
   builtin cd -- "$RDA_WORKSPACE_ROOT_ABS" 2>/dev/null || return 1
 }
