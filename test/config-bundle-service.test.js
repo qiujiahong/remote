@@ -32,6 +32,9 @@ test('normalizeBundle keeps imported roles and sessions in stable shape', () => 
     ],
     settings: {
       publicUrlPrefix: 'https://dev.example.com',
+      serviceProxies: [
+        { proxyPath: '/dagent', targetUrl: 'http://localhost:10003/dagent' },
+      ],
       systemWorkdirRoot: '/Users/example',
     },
   });
@@ -45,4 +48,7 @@ test('normalizeBundle keeps imported roles and sessions in stable shape', () => 
     { proxyPath: '/world', proxyPort: 9002 },
   ]);
   assert.equal(bundle.settings.publicUrlPrefix, 'https://dev.example.com');
+  assert.deepEqual(bundle.settings.serviceProxies, [
+    { proxyPath: '/dagent', targetUrl: 'http://localhost:10003/dagent' },
+  ]);
 });

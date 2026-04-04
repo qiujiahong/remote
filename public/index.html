@@ -81,12 +81,12 @@
             </div>
             <div class="workspace-actions">
               <div id="proxy-url-link" class="proxy-url-list hidden"></div>
-              <button id="open-workspace-editor-button" class="secondary">VS Code 打开</button>
-              <button id="terminal-mode-button" type="button" class="secondary mode-button active">终端模式</button>
-              <button id="file-mode-button" type="button" class="secondary mode-button">文件模式</button>
-              <span id="connection-status" class="status-pill">未连接</span>
-              <button id="system-settings-button" class="secondary">系统配置</button>
-              <button id="logout-button" class="secondary">退出</button>
+              <button id="open-workspace-editor-button" class="secondary workspace-action-pill">VS Code 打开</button>
+              <button id="terminal-mode-button" type="button" class="secondary mode-button workspace-action-pill active">终端模式</button>
+              <button id="file-mode-button" type="button" class="secondary mode-button workspace-action-pill">文件模式</button>
+              <span id="connection-status" class="status-pill workspace-action-pill">未连接</span>
+              <button id="system-settings-button" class="secondary workspace-action-pill">系统配置</button>
+              <button id="logout-button" class="secondary workspace-action-pill">退出</button>
             </div>
           </header>
           <section class="tab-strip">
@@ -261,7 +261,12 @@
               </div>
             </nav>
             <div class="settings-sidebar-footer">
-              <button id="settings-close" type="button" class="secondary settings-sidebar-close">返回工作台</button>
+              <button id="settings-close" type="button" class="secondary settings-sidebar-close">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M8.78 4.47a.75.75 0 0 1 0 1.06L5.31 9h9.94a.75.75 0 0 1 0 1.5H5.31l3.47 3.47a.75.75 0 1 1-1.06 1.06l-4.75-4.75a.75.75 0 0 1 0-1.06l4.75-4.75a.75.75 0 0 1 1.06 0Z"/>
+                </svg>
+                <span>返回工作台</span>
+              </button>
               <span>Control Console</span>
               <small>Local-first workspace administration</small>
             </div>
@@ -299,8 +304,22 @@
                       系统工作目录根目录
                       <input id="system-workdir-root" name="systemWorkdirRoot" type="text" placeholder="/Users/jgdt/Desktop/codes/">
                     </label>
-                    <p id="system-settings-status" class="session-meta"></p>
                   </div>
+                  <div class="settings-block">
+                    <div class="settings-panel-toolbar">
+                      <div>
+                        <span class="brand-kicker">System Proxy</span>
+                        <h4>系统代理配置</h4>
+                        <p class="session-meta">可配置多个根路径代理，例如 `/dagent -> http://localhost:10003/dagent`，也支持 `http://localhost:10002/rules/` 这类同端口反向代理目标。</p>
+                      </div>
+                      <p id="service-proxy-summary" class="settings-inline-status"></p>
+                    </div>
+                    <div id="service-proxy-list" class="service-proxy-list"></div>
+                    <div class="service-proxy-actions">
+                      <button id="service-proxy-add" type="button" class="secondary">添加代理</button>
+                    </div>
+                  </div>
+                  <p id="system-settings-status" class="session-meta"></p>
                   <div class="session-modal-actions">
                     <button id="system-settings-submit" type="submit">保存系统配置</button>
                   </div>
@@ -526,16 +545,6 @@
               <input id="config-shell" name="shell" type="text" required>
             </label>
             <input id="config-runtime-mode" name="runtimeMode" type="hidden" value="tooling">
-          </section>
-          <section class="settings-block">
-            <div class="settings-block-header">
-              <h4>服务代理</h4>
-              <p class="session-meta">可选。为当前终端添加一条或多条开发服务代理路径。</p>
-            </div>
-            <div id="service-proxy-list" class="service-proxy-list"></div>
-            <div class="service-proxy-actions">
-              <button id="service-proxy-add" type="button" class="secondary">添加代理</button>
-            </div>
           </section>
         </div>
         <section class="settings-block session-command-block">

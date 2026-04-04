@@ -1,5 +1,6 @@
 const path = require('node:path');
 const { parsePermissionsJson } = require('./permissions');
+const { normalizeServiceProxyPath, normalizeServiceProxyTargetUrl } = require('./service-proxy-config');
 
 class ConfigBundleService {
   constructor({ authService, config, db, sessionManager, updateSystemSettings }) {
@@ -15,15 +16,11 @@ class ConfigBundleService {
     const selectedSessions = [];
     for (const sessionId of grantedSessionIds) {
       const session = this.sessionManager.getSessionAccess(userId, sessionId).session;
-      const serviceProxies = listSessionServiceProxies(this.db, session.id);
       selectedSessions.push({
         cwd: session.cwd,
         displayName: session.displayName,
-        proxyPath: serviceProxies[0]?.proxyPath || session.proxyPath || '',
-        proxyPort: serviceProxies[0]?.proxyPort ?? session.proxyPort ?? null,
         runtimeMode: 'tooling',
         shell: session.shell,
-        serviceProxies,
         startupCommand: session.startupCommand || '',
       });
     }
@@ -35,6 +32,10 @@ class ConfigBundleService {
       sessions: selectedSessions,
       settings: {
         publicUrlPrefix: this.config.publicUrlPrefix || '',
+        serviceProxies: this.db.listSystemServiceProxies().map((proxy) => ({
+          proxyPath: proxy.proxyPath,
+          targetUrl: proxy.targetUrl,
+        })),
         systemWorkdirRoot: this.config.systemWorkdirRoot || this.config.defaultWorkdir,
       },
       roles: this.authService.listRoles().map((role) => ({
@@ -49,15 +50,16 @@ class ConfigBundleService {
     const normalizedBundle = normalizeBundle(bundle);
     const currentSettings = {
       publicUrlPrefix: this.config.publicUrlPrefix || '',
+      serviceProxies: this.db.listSystemServiceProxies().map((proxy) => ({
+        proxyPath: proxy.proxyPath,
+        targetUrl: proxy.targetUrl,
+      })),
       systemWorkdirRoot: this.config.systemWorkdirRoot || this.config.defaultWorkdir,
     };
     const roles = normalizedBundle.roles.map((role) => analyzeRoleConflict(this.db.getRoleByKey(role.key), role));
     const sessions = normalizedBundle.sessions.map((session, index) => {
       const importId = `session-${index + 1}`;
-      const existingByName = hydrateSessionWithServiceProxies(
-        this.db.getTerminalSessionByOwnerAndName(userId, session.displayName),
-        this.db,
-      );
+      const existingByName = this.db.getTerminalSessionByOwnerAndName(userId, session.displayName);
       const projectedCwd = projectImportedCwd({
         currentRoot: currentSettings.systemWorkdirRoot,
         importedCwd: session.cwd,
@@ -66,20 +68,15 @@ class ConfigBundleService {
       const identical = existingByName
         ? isSessionEquivalent(existingByName, { ...session, cwd: projectedCwd })
         : false;
-      const proxyConflicts = identical
-        ? []
-        : findImportProxyConflicts(session.serviceProxies, this.db, existingByName?.id);
 
       return {
-        action: identical ? 'ignore' : existingByName || proxyConflicts.length > 0 ? 'skip' : 'create',
+        action: identical ? 'ignore' : existingByName ? 'skip' : 'create',
         displayName: session.displayName,
         existingDisplayName: existingByName?.displayName || '',
-        existingProxyPaths: proxyConflicts.map((proxy) => proxy.proxyPath),
         identical,
         importId,
         projectedCwd,
-        serviceProxies: session.serviceProxies || [],
-        requiresChoice: !identical && Boolean(existingByName || proxyConflicts.length > 0),
+        requiresChoice: !identical && Boolean(existingByName),
       };
     });
 
@@ -89,6 +86,7 @@ class ConfigBundleService {
         sessions,
         settings: [
           buildSettingAnalysis('publicUrlPrefix', '系统对外服务 URL 前缀地址', currentSettings.publicUrlPrefix, normalizedBundle.settings.publicUrlPrefix),
+          buildSettingAnalysis('serviceProxies', '系统代理配置', currentSettings.serviceProxies, normalizedBundle.settings.serviceProxies),
           buildSettingAnalysis('systemWorkdirRoot', '系统工作目录根目录', currentSettings.systemWorkdirRoot, normalizedBundle.settings.systemWorkdirRoot),
         ],
       },
@@ -100,20 +98,27 @@ class ConfigBundleService {
     const { analysis, bundle: normalizedBundle } = this.analyzeImport({ bundle, userId: actorUserId });
     const currentSettings = {
       publicUrlPrefix: this.config.publicUrlPrefix || '',
+      serviceProxies: this.db.listSystemServiceProxies().map((proxy) => ({
+        proxyPath: proxy.proxyPath,
+        targetUrl: proxy.targetUrl,
+      })),
       systemWorkdirRoot: this.config.systemWorkdirRoot || this.config.defaultWorkdir,
     };
     const selectedSettings = {
       publicUrlPrefix: pickImportedSettingValue(decisions.settings?.publicUrlPrefix, currentSettings.publicUrlPrefix, normalizedBundle.settings.publicUrlPrefix),
+      serviceProxies: pickImportedSettingValue(decisions.settings?.serviceProxies, currentSettings.serviceProxies, normalizedBundle.settings.serviceProxies),
       systemWorkdirRoot: pickImportedSettingValue(decisions.settings?.systemWorkdirRoot, currentSettings.systemWorkdirRoot, normalizedBundle.settings.systemWorkdirRoot),
     };
 
     if (
       selectedSettings.publicUrlPrefix !== currentSettings.publicUrlPrefix
+      || serializeComparableValue(selectedSettings.serviceProxies) !== serializeComparableValue(currentSettings.serviceProxies)
       || selectedSettings.systemWorkdirRoot !== currentSettings.systemWorkdirRoot
     ) {
       this.updateSystemSettings({
         context,
         publicUrlPrefix: selectedSettings.publicUrlPrefix,
+        serviceProxies: selectedSettings.serviceProxies,
         systemWorkdirRoot: selectedSettings.systemWorkdirRoot,
         userId: actorUserId,
       });
@@ -166,10 +171,7 @@ class ConfigBundleService {
     for (let index = 0; index < normalizedBundle.sessions.length; index += 1) {
       const importedSession = normalizedBundle.sessions[index];
       const importId = `session-${index + 1}`;
-      const existing = hydrateSessionWithServiceProxies(
-        this.db.getTerminalSessionByOwnerAndName(actorUserId, importedSession.displayName),
-        this.db,
-      );
+      const existing = this.db.getTerminalSessionByOwnerAndName(actorUserId, importedSession.displayName);
       const mappedCwd = projectImportedCwd({
         currentRoot: appliedRoot,
         importedCwd: importedSession.cwd,
@@ -190,20 +192,17 @@ class ConfigBundleService {
       const nextDisplayName = existing && decision === 'copy'
         ? buildNextImportedDisplayName(importedSession.displayName, actorUserId, this.db)
         : importedSession.displayName;
-      const { droppedProxyPaths, serviceProxies } = resolveImportServiceProxies(importedSession.serviceProxies, this.db);
       const created = this.sessionManager.createSession({
         context,
         cwd: mappedCwd,
         displayName: nextDisplayName,
         runtimeMode: 'tooling',
         shell: importedSession.shell,
-        serviceProxies,
         startupCommand: importedSession.startupCommand,
         userId: actorUserId,
       });
       sessionResults.push({
         action: existing ? 'copy' : 'create',
-        adjustedProxyPaths: droppedProxyPaths,
         displayName: created.displayName,
         importId,
       });
@@ -234,11 +233,21 @@ class ConfigBundleService {
 
 function normalizeBundle(bundle) {
   const raw = (bundle && typeof bundle === 'object') ? bundle : {};
+  const normalizedSessions = normalizeImportedSessions(raw.sessions);
+  const explicitSystemServiceProxies = normalizeImportedSystemServiceProxies(
+    raw.settings?.serviceProxies
+      || raw.settings?.systemServiceProxies
+      || raw.systemSettings?.serviceProxies
+      || raw.systemSettings?.systemServiceProxies,
+  );
   return {
     schemaVersion: Number(raw.schemaVersion || raw.version || 2),
-    sessions: normalizeImportedSessions(raw.sessions),
+    sessions: normalizedSessions,
     settings: {
       publicUrlPrefix: String(raw.settings?.publicUrlPrefix || raw.systemSettings?.publicUrlPrefix || '').trim(),
+      serviceProxies: explicitSystemServiceProxies.length > 0
+        ? explicitSystemServiceProxies
+        : collectLegacySessionServiceProxies(normalizedSessions),
       systemWorkdirRoot: path.resolve(String(raw.settings?.systemWorkdirRoot || raw.systemSettings?.systemWorkdirRoot || '/')),
     },
     roles: normalizeImportedRoles(raw.roles),
@@ -329,8 +338,10 @@ function analyzeRoleConflict(existingRole, importedRole) {
 function buildSettingAnalysis(key, label, currentValue, importedValue) {
   return {
     currentValue,
-    different: String(currentValue || '') !== String(importedValue || ''),
+    currentDisplayValue: formatSettingDisplayValue(currentValue),
+    different: serializeComparableValue(currentValue) !== serializeComparableValue(importedValue),
     importedValue,
+    importedDisplayValue: formatSettingDisplayValue(importedValue),
     key,
     label,
     recommended: 'current',
@@ -356,9 +367,69 @@ function isSessionEquivalent(existingSession, importedSession) {
   return String(existingSession.displayName || '') === String(importedSession.displayName || '')
     && path.resolve(String(existingSession.cwd || '/')) === path.resolve(String(importedSession.cwd || '/'))
     && String(existingSession.shell || '') === String(importedSession.shell || '')
-    && String(existingSession.startupCommand || '') === String(importedSession.startupCommand || '')
-    && JSON.stringify(normalizeComparableServiceProxies(existingSession.serviceProxies, existingSession))
-      === JSON.stringify(normalizeComparableServiceProxies(importedSession.serviceProxies, importedSession));
+    && String(existingSession.startupCommand || '') === String(importedSession.startupCommand || '');
+}
+
+function serializeComparableValue(value) {
+  if (Array.isArray(value) || (value && typeof value === 'object')) {
+    return JSON.stringify(value);
+  }
+  return String(value || '');
+}
+
+function formatSettingDisplayValue(value) {
+  if (Array.isArray(value)) {
+    if (value.length === 0) {
+      return '空';
+    }
+    return value
+      .map((item) => `${item.proxyPath || '—'} -> ${item.targetUrl || '—'}`)
+      .join('，');
+  }
+  return String(value || '空');
+}
+
+function normalizeImportedSystemServiceProxies(input) {
+  const seenPaths = new Set();
+  const normalized = [];
+  for (const proxy of Array.isArray(input) ? input : []) {
+    const proxyPath = normalizeImportedProxyPath(proxy?.proxyPath);
+    const targetUrl = normalizeImportedTargetUrl(proxy?.targetUrl);
+    if (!proxyPath || !targetUrl) {
+      continue;
+    }
+    const key = proxyPath.toLowerCase();
+    if (seenPaths.has(key)) {
+      continue;
+    }
+    seenPaths.add(key);
+    normalized.push({ proxyPath, targetUrl });
+  }
+  return normalized;
+}
+
+function collectLegacySessionServiceProxies(sessions) {
+  const seenPaths = new Set();
+  const normalized = [];
+  for (const session of Array.isArray(sessions) ? sessions : []) {
+    for (const proxy of Array.isArray(session?.serviceProxies) ? session.serviceProxies : []) {
+      const proxyPath = normalizeImportedProxyPath(proxy?.proxyPath);
+      const proxyPort = normalizeImportedProxyPort(proxy?.proxyPort);
+      if (!proxyPath || proxyPort === null) {
+        continue;
+      }
+      const key = proxyPath.toLowerCase();
+      if (seenPaths.has(key)) {
+        continue;
+      }
+      seenPaths.add(key);
+      normalized.push({
+        proxyPath,
+        targetUrl: `http://127.0.0.1:${proxyPort}${proxyPath}`,
+      });
+    }
+  }
+  return normalized;
 }
 
 function buildNextImportedDisplayName(baseName, userId, db) {
@@ -463,9 +534,11 @@ function normalizeImportedProxyPath(value) {
   if (!raw) {
     return '';
   }
-  return (raw.startsWith('/') ? raw : `/${raw}`)
-    .replace(/\/{2,}/g, '/')
-    .replace(/\/+$/, '') || '/';
+  try {
+    return normalizeServiceProxyPath(raw);
+  } catch (error) {
+    return '';
+  }
 }
 
 function normalizeImportedProxyPort(value) {
@@ -474,6 +547,18 @@ function normalizeImportedProxyPort(value) {
   }
   const parsed = Number.parseInt(String(value), 10);
   return Number.isInteger(parsed) ? parsed : null;
+}
+
+function normalizeImportedTargetUrl(value) {
+  const raw = String(value || '').trim();
+  if (!raw) {
+    return '';
+  }
+  try {
+    return normalizeServiceProxyTargetUrl(raw);
+  } catch (error) {
+    return '';
+  }
 }
 
 module.exports = {

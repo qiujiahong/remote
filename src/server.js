@@ -1,7 +1,9 @@
 const http = require('node:http');
+const https = require('node:https');
 const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
+const tls = require('node:tls');
 const { createConfig } = require('./config');
 const { createLogger } = require('./logger');
 const { AppDatabase } = require('./db');
@@ -12,8 +14,10 @@ const { FileService } = require('./file-service');
 const { TerminalSessionManager } = require('./session-manager');
 const { TmuxAdapter } = require('./tmux-adapter');
 const {
+  collapseProxyBasePath,
   getRequestContext,
   joinBasePath,
+  matchesBasePathRoute,
   normalizeClientPath,
   parseCookies,
   readRequestBody,
@@ -27,6 +31,7 @@ const {
   setCookie,
 } = require('./http-utils');
 const { getPermissionCatalog, getTerminalAccessCatalog, hasPermission } = require('./permissions');
+const { normalizeServiceProxies, parseServiceProxyTarget } = require('./service-proxy-config');
 const { getWorkspaceSandboxStatus, inspectWorkspaceRuntime } = require('./workspace-sandbox');
 const { createTerminalGateway } = require('./websocket-gateway');
 
@@ -73,12 +78,12 @@ const server = http.createServer(async (req, res) => {
     const isPageMethod = method === 'GET' || method === 'HEAD';
     const normalizedPath = stripBasePath(url.pathname, config.basePath);
 
-    if (method === 'GET' && url.pathname === '/healthz') {
+    if (method === 'GET' && matchesBasePathRoute(url.pathname, config.basePath, '/healthz')) {
       sendJson(res, 200, { ok: true });
       return;
     }
 
-    if (method === 'GET' && url.pathname === '/readyz') {
+    if (method === 'GET' && matchesBasePathRoute(url.pathname, config.basePath, '/readyz')) {
       sendJson(res, 200, {
         ok: true,
         checks: {
@@ -101,6 +106,12 @@ const server = http.createServer(async (req, res) => {
 
     if (isPageMethod && config.basePath && url.pathname === config.basePath) {
       redirect(res, joinBasePath(config.basePath, '/'));
+      return;
+    }
+
+    const collapsedProxyBasePath = collapseSelfProxyBasePathAlias(url.pathname);
+    if (collapsedProxyBasePath) {
+      redirect(res, `${collapsedProxyBasePath}${url.search}${url.hash}`);
       return;
     }
 
@@ -334,9 +345,6 @@ const server = http.createServer(async (req, res) => {
           displayName: body.displayName,
           cwd: body.cwd,
           shell: body.shell,
-          serviceProxies: body.serviceProxies,
-          proxyPath: body.proxyPath,
-          proxyPort: body.proxyPort,
           runtimeMode: body.runtimeMode,
           startupCommand: body.startupCommand,
           context,
@@ -391,9 +399,6 @@ const server = http.createServer(async (req, res) => {
           displayName: body.displayName,
           cwd: body.cwd,
           shell: body.shell,
-          serviceProxies: body.serviceProxies,
-          proxyPath: body.proxyPath,
-          proxyPort: body.proxyPort,
           runtimeMode: body.runtimeMode,
           startupCommand: body.startupCommand,
           context,
@@ -459,6 +464,7 @@ const server = http.createServer(async (req, res) => {
           const nextSettings = updateSystemSettings({
             context,
             publicUrlPrefix: body.publicUrlPrefix,
+            serviceProxies: body.serviceProxies,
             systemWorkdirRoot: body.systemWorkdirRoot,
             userId: auth.user.id,
           });
@@ -766,6 +772,10 @@ function resolveStaticPath(urlPath) {
 }
 
 function runtimeStatus() {
+  const serviceProxies = db.listSystemServiceProxies().map((proxy) => ({
+    proxyPath: proxy.proxyPath,
+    targetUrl: proxy.targetUrl,
+  }));
   return {
     editor: codeServerService.getRuntimeStatus(),
     basePath: config.basePath,
@@ -774,6 +784,7 @@ function runtimeStatus() {
     maxTerminalSessionsPerUser: config.maxTerminalSessionsPerUser,
     permissionCatalog: getPermissionCatalog(),
     publicUrlPrefix: config.publicUrlPrefix || '',
+    serviceProxies,
     systemWorkdirRoot: config.systemWorkdirRoot || config.defaultWorkdir,
     terminalAccessCatalog: getTerminalAccessCatalog(),
     tmuxAvailable: tmuxAdapter.isAvailable(),
@@ -782,45 +793,19 @@ function runtimeStatus() {
 }
 
 function enrichSessions(sessions) {
-  const proxiesBySessionId = groupServiceProxiesBySessionId(
-    db.listTerminalServiceProxiesForSessions((Array.isArray(sessions) ? sessions : []).map((session) => session.id)),
-  );
   return sessions.map((session) => {
     const runtime = inspectWorkspaceRuntime({
       config,
       runtimeMode: session.runtimeMode,
       sessionId: session.id,
     });
-    const serviceProxies = proxiesBySessionId.get(session.id) || [];
     return {
       ...session,
       editorOpen: codeServerService.hasSessionEditor(session.id),
-      proxyPath: session.proxyPath || serviceProxies[0]?.proxyPath || '',
-      proxyPort: session.proxyPort ?? serviceProxies[0]?.proxyPort ?? null,
-      proxyPublicUrl: buildPublicProxyUrl(serviceProxies[0]?.proxyPath || session.proxyPath),
-      proxyPublicUrls: serviceProxies.map((proxy) => buildPublicProxyUrl(proxy.proxyPath)).filter(Boolean),
-      serviceProxies,
       requiresRestart: runtime.requiresRestart,
       sandboxVersion: runtime.sandboxVersion,
     };
   });
-}
-
-function groupServiceProxiesBySessionId(rows) {
-  const grouped = new Map();
-  for (const row of Array.isArray(rows) ? rows : []) {
-    const sessionId = String(row.terminalSessionId || row.sessionId || '');
-    if (!grouped.has(sessionId)) {
-      grouped.set(sessionId, []);
-    }
-    grouped.get(sessionId).push({
-      id: row.id,
-      proxyPath: row.proxyPath,
-      proxyPort: row.proxyPort,
-      sortOrder: row.sortOrder,
-    });
-  }
-  return grouped;
 }
 
 function assertPermission(user, permissionKey, message) {
@@ -917,24 +902,25 @@ async function proxyEditorRequest(req, res, user, url, normalizedPath) {
 }
 
 async function proxyTerminalRequest(req, res, user, url) {
-  const target = resolveTerminalProxyTarget(user, url.pathname);
+  const target = resolveSystemServiceProxyTarget(user, url.pathname);
+  const upstreamTransport = target.protocol === 'https:' ? https : http;
   const headers = {
     ...req.headers,
-    host: `${target.host}:${target.port}`,
+    host: target.authority,
     'x-forwarded-host': req.headers.host || '',
     'x-forwarded-prefix': target.proxyPath,
     'x-forwarded-proto': req.headers['x-forwarded-proto'] || (config.secureCookies ? 'https' : 'http'),
   };
 
-  const upstream = http.request({
+  const upstream = upstreamTransport.request({
     headers,
     host: target.host,
     method: req.method,
-    path: `${url.pathname}${url.search || ''}`,
+    path: buildServiceProxyUpstreamPath(url.pathname, url.search || '', target),
     port: target.port,
   }, (upstreamRes) => {
     const responseHeaders = { ...upstreamRes.headers };
-    rewriteTerminalProxyLocationHeader(responseHeaders, target);
+    rewriteTerminalProxyLocationHeader(responseHeaders, target, url.pathname);
     res.writeHead(upstreamRes.statusCode || 502, responseHeaders);
     upstreamRes.pipe(res);
   });
@@ -990,14 +976,16 @@ function proxyEditorUpgrade(req, socket, head, user, url, normalizedPath) {
 }
 
 function proxyTerminalUpgrade(req, socket, head, user, url) {
-  const target = resolveTerminalProxyTarget(user, url.pathname);
-  const upstreamSocket = net.connect(target.port, target.host);
+  const target = resolveSystemServiceProxyTarget(user, url.pathname);
+  const upstreamSocket = target.protocol === 'https:'
+    ? tls.connect(target.port, target.host, { servername: target.host })
+    : net.connect(target.port, target.host);
 
   socket.pause();
   upstreamSocket.once('connect', () => {
-    const headers = buildUpgradeHeaders(req, `${target.host}:${target.port}`);
+    const headers = buildUpgradeHeaders(req, target.authority);
     headers.push(['X-Forwarded-Prefix', target.proxyPath]);
-    let requestText = `${req.method || 'GET'} ${url.pathname}${url.search || ''} HTTP/${req.httpVersion}\r\n`;
+    let requestText = `${req.method || 'GET'} ${buildServiceProxyUpstreamPath(url.pathname, url.search || '', target)} HTTP/${req.httpVersion}\r\n`;
     for (const [name, value] of headers) {
       requestText += `${name}: ${value}\r\n`;
     }
@@ -1075,18 +1063,68 @@ function rewriteLocationHeader(headers, sessionId) {
   }
 }
 
-function rewriteTerminalProxyLocationHeader(headers, target) {
+function rewriteTerminalProxyLocationHeader(headers, target, requestPathname) {
   const location = headers.location;
   if (!location) {
     return;
   }
 
+  let nextLocation = location;
   if (location.startsWith('http://') || location.startsWith('https://')) {
     const parsed = new URL(location);
-    if (parsed.port === String(target.port) && parsed.hostname === target.host) {
-      headers.location = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    if (parsed.protocol === target.protocol && parsed.host === target.authority) {
+      nextLocation = remapUpstreamLocationToProxyPath(parsed.pathname, parsed.search, parsed.hash, target);
+    }
+  } else if (location.startsWith('/')) {
+    const parsed = new URL(location, 'http://proxy.local');
+    nextLocation = remapUpstreamLocationToProxyPath(parsed.pathname, parsed.search, parsed.hash, target);
+  } else {
+    return;
+  }
+
+  if (nextLocation.startsWith('/') && target.port === config.port && target.proxyPath && config.basePath) {
+    const parsed = new URL(nextLocation, 'http://proxy.local');
+    const collapsedPath = collapseProxyBasePath(parsed.pathname, target.proxyPath, config.basePath);
+    if (collapsedPath) {
+      nextLocation = `${collapsedPath}${parsed.search}${parsed.hash}`;
     }
   }
+
+  headers.location = nextLocation;
+}
+
+function buildServiceProxyUpstreamPath(requestPathname, search, target) {
+  const suffix = requestPathname === target.proxyPath
+    ? ''
+    : requestPathname.slice(target.proxyPath.length);
+  const upstreamBasePath = normalizeProxyBasePath(target.upstreamBasePath);
+  const nextPath = upstreamBasePath === '/'
+    ? (suffix || '/')
+    : `${upstreamBasePath}${suffix}`;
+  return `${nextPath || '/'}${search || ''}`;
+}
+
+function remapUpstreamLocationToProxyPath(pathname, search, hash, target) {
+  const mappedPath = remapUpstreamPathToProxyPath(pathname, target);
+  return `${mappedPath}${search}${hash}`;
+}
+
+function remapUpstreamPathToProxyPath(pathname, target) {
+  const upstreamBasePath = normalizeProxyBasePath(target.upstreamBasePath);
+  if (upstreamBasePath === '/') {
+    return `${target.proxyPath}${pathname === '/' ? '' : pathname}` || target.proxyPath;
+  }
+  if (pathname === upstreamBasePath) {
+    return target.proxyPath;
+  }
+  if (pathname.startsWith(`${upstreamBasePath}/`)) {
+    return `${target.proxyPath}${pathname.slice(upstreamBasePath.length)}`;
+  }
+  return pathname;
+}
+
+function normalizeProxyBasePath(value) {
+  return String(value || '').replace(/\/+$/, '') || '/';
 }
 
 function hydrateMutableConfig() {
@@ -1120,15 +1158,25 @@ function applyStoredSettings(settings) {
 function getSystemSettingsPayload() {
   return {
     publicUrlPrefix: config.publicUrlPrefix || '',
+    serviceProxies: db.listSystemServiceProxies().map((proxy) => ({
+      proxyPath: proxy.proxyPath,
+      targetUrl: proxy.targetUrl,
+    })),
     systemWorkdirRoot: config.systemWorkdirRoot || config.defaultWorkdir,
   };
 }
 
-function updateSystemSettings({ userId, context, publicUrlPrefix, systemWorkdirRoot }) {
+function updateSystemSettings({ userId, context, publicUrlPrefix, serviceProxies, systemWorkdirRoot }) {
   const now = new Date().toISOString();
   const nextPublicUrlPrefix = publicUrlPrefix === undefined
     ? config.publicUrlPrefix
     : normalizePublicUrlPrefix(publicUrlPrefix);
+  const nextServiceProxies = serviceProxies === undefined
+    ? db.listSystemServiceProxies().map((proxy) => ({
+      proxyPath: proxy.proxyPath,
+      targetUrl: proxy.targetUrl,
+    }))
+    : normalizeServiceProxies(serviceProxies);
   const nextSystemWorkdirRoot = systemWorkdirRoot === undefined
     ? config.systemWorkdirRoot || config.defaultWorkdir
     : normalizeSystemWorkdirRoot(systemWorkdirRoot);
@@ -1143,6 +1191,7 @@ function updateSystemSettings({ userId, context, publicUrlPrefix, systemWorkdirR
     updatedAt: now,
     value: nextSystemWorkdirRoot,
   });
+  db.replaceSystemServiceProxies(nextServiceProxies, now);
   applyStoredSettings(db.getSystemSettings());
 
   authService.writeAuditLog({
@@ -1152,7 +1201,10 @@ function updateSystemSettings({ userId, context, publicUrlPrefix, systemWorkdirR
     targetType: 'system',
     targetId: 'global',
     result: 'success',
-    metadata: getSystemSettingsPayload(),
+    metadata: {
+      ...getSystemSettingsPayload(),
+      serviceProxies: nextServiceProxies,
+    },
   });
 
   return getSystemSettingsPayload();
@@ -1215,14 +1267,6 @@ function assertAdminUser(user) {
   throw error;
 }
 
-function buildPublicProxyUrl(proxyPath) {
-  if (!proxyPath) {
-    return '';
-  }
-  const prefix = String(config.publicUrlPrefix || '').replace(/\/+$/, '');
-  return prefix ? `${prefix}${proxyPath}` : '';
-}
-
 function isReservedRootPath(pathname) {
   const reserved = new Set([
     '/',
@@ -1243,14 +1287,29 @@ function isReservedRootPath(pathname) {
 }
 
 function isTerminalProxyRequestPath(pathname) {
-  return Boolean(matchProxySessionByPath(pathname));
+  return Boolean(matchSystemServiceProxyByPath(pathname));
 }
 
-function matchProxySessionByPath(pathname) {
+function collapseSelfProxyBasePathAlias(pathname) {
+  if (!config.basePath) {
+    return null;
+  }
+  const matched = matchSystemServiceProxyByPath(pathname);
+  if (!matched) {
+    return null;
+  }
+  const target = parseServiceProxyTarget(matched.targetUrl);
+  if (target.port !== config.port) {
+    return null;
+  }
+  return collapseProxyBasePath(pathname, matched.proxyPath, config.basePath);
+}
+
+function matchSystemServiceProxyByPath(pathname) {
   if (!pathname || pathname === '/') {
     return null;
   }
-  const candidates = db.listConfiguredTerminalServiceProxies()
+  const candidates = db.listSystemServiceProxies()
     .filter((proxy) => matchesProxyPath(pathname, proxy.proxyPath))
     .sort((left, right) => String(right.proxyPath || '').length - String(left.proxyPath || '').length);
   return candidates[0] || null;
@@ -1264,30 +1323,38 @@ function matchesProxyPath(pathname, proxyPath) {
   return pathname === targetPath || pathname.startsWith(`${targetPath}/`);
 }
 
-function resolveTerminalProxyTarget(user, pathname) {
-  const matched = matchProxySessionByPath(pathname);
-  if (!matched || !matched.proxyPort) {
+function resolveSystemServiceProxyTarget(user, pathname) {
+  const matched = matchSystemServiceProxyByPath(pathname);
+  if (!matched || !matched.targetUrl) {
     const error = new Error('Proxy route not found');
     error.statusCode = 404;
     error.code = 'TERMINAL_PROXY_NOT_FOUND';
     throw error;
   }
-  const session = sessionManager.reconcileSessionState(
-    sessionManager.assertSessionPermission(user.id, matched.terminalSessionId || matched.sessionId, 'terminal.connect'),
-  );
-  if (['EXITED', 'ERROR'].includes(session.status)) {
-    const error = new Error('Terminal session already ended');
-    error.statusCode = 410;
-    error.code = 'TERMINAL_PROXY_SESSION_EXITED';
+
+  const target = parseServiceProxyTarget(matched.targetUrl);
+  if (target.port === config.port && isLoopbackTargetHost(target.host) && matchesProxyPath(target.pathname, matched.proxyPath)) {
+    const error = new Error('代理目标不能回指当前代理路径');
+    error.statusCode = 400;
+    error.code = 'SYSTEM_PROXY_SELF_LOOP';
     throw error;
   }
 
   return {
-    host: '127.0.0.1',
-    port: matched.proxyPort,
     proxyPath: matched.proxyPath,
-    sessionId: matched.terminalSessionId || matched.sessionId,
+    targetUrl: matched.targetUrl,
+    authority: target.authority,
+    host: target.host,
+    port: target.port,
+    protocol: target.protocol,
+    upstreamBasePath: target.pathname,
   };
+}
+
+function isLoopbackTargetHost(hostname) {
+  const normalized = String(hostname || '').trim().toLowerCase();
+  return ['127.0.0.1', '::1', 'localhost'].includes(normalized)
+    || normalized === String(config.host || '').trim().toLowerCase();
 }
 
 function safeParseUrl(rawUrl, host) {

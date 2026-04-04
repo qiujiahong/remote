@@ -318,6 +318,13 @@
 | `TASK-036` | 多角色用户编辑与系统配置菜单收口 | 已归档 | Web App, Auth Service, Role Model, Auth Console UX | [multi_role_user_edit_and_settings_menu_refinement_20260404_221444.md](./achieved_tasks/multi_role_user_edit_and_settings_menu_refinement_20260404_221444.md) |
 | `TASK-037` | 权限管理三层权限梳理与系统配置菜单配色重设 | 已归档 | Web App, Auth Console UX, Terminal ACL | [permission_console_workspace_and_terminal_acl_20260404_224921.md](./achieved_tasks/permission_console_workspace_and_terminal_acl_20260404_224921.md) |
 | `TASK-038` | 用户列表删除入口与次级按钮视觉收口 | 已归档 | Web App, Auth Console UX | [user_delete_entry_and_secondary_button_refinement_20260404_233825.md](./achieved_tasks/user_delete_entry_and_secondary_button_refinement_20260404_233825.md) |
+| `TASK-039` | 健康检查基础路径对齐 | 已归档 | Web App, Runtime Routing, Observability | [healthcheck_base_path_alignment_20260404_234931.md](./achieved_tasks/healthcheck_base_path_alignment_20260404_234931.md) |
+| `TASK-040` | 自指代理前缀与工作台基础路径收口 | 已归档 | Web App, Runtime Routing, Proxy Routing | [self_proxy_base_path_canonicalization_20260405_001044.md](./achieved_tasks/self_proxy_base_path_canonicalization_20260405_001044.md) |
+| `TASK-041` | dagent 代理端口冲突修复 | 已归档 | Runtime Routing, Proxy Routing, External Dev Service Integration | [dagent_proxy_port_conflict_resolution_20260405_060205.md](./achieved_tasks/dagent_proxy_port_conflict_resolution_20260405_060205.md) |
+| `TASK-042` | 工作台顶栏动作统一与代理入口收口 | 已归档 | Web App, Workspace UX | [workspace_action_bar_unification_20260405_061815.md](./achieved_tasks/workspace_action_bar_unification_20260405_061815.md) |
+| `TASK-043` | 次级按钮浅底可读性修复 | 已归档 | Web App, Workspace UX | [secondary_button_contrast_fix_20260405_063054.md](./achieved_tasks/secondary_button_contrast_fix_20260405_063054.md) |
+| `TASK-044` | 系统级代理配置迁移与终端代理入口下线 | 已归档 | Runtime Routing, System Settings, Config Bundle, Web App | [system_service_proxy_configuration_20260405_064751.md](./achieved_tasks/system_service_proxy_configuration_20260405_064751.md) |
+| `TASK-045` | 系统代理区块显性化与浅底按钮对比度续修 | 已归档 | Web App, System Settings, Workspace UX | [system_proxy_visibility_and_button_contrast_20260405_072308.md](./achieved_tasks/system_proxy_visibility_and_button_contrast_20260405_072308.md) |
 
 ## 13. 当前阶段范围
 
@@ -355,6 +362,13 @@
 - 当前仓库已补充 `publish-production` skill，用于把“发布”语义收口到当前 mac 主机、`launchd`、端口 `10002` 的标准操作
 - 当前 macOS 实现已修复 `cd ..` 越过工作目录根后导致真实 cwd 失效的问题
 - 当前用户管理列表已补齐直接删除入口，非 `admin` 用户无需进入编辑弹窗即可删除；系统配置内普通次级按钮也已统一为轻量透明底色
+- 当前健康检查接口已统一跟随工作台基础路径；默认部署应通过 `/remote/healthz` 和 `/remote/readyz` 验证，而不再混用根路径
+- 当前开发服务代理已补齐自指前缀收口；当 `/dagent` 一类代理前缀实际回指当前服务自身端口时，命中的 `/dagent/remote/...` 会重新 canonical 到 `/remote/...`
+- 当前 `dagent` Web 已从冲突的 `10002` 迁到独立本地端口，并与 `/dagent`、`/dagent-apis` 代理目标保持一致；`10002` 现只保留给 `remote` PRD
+- 当前工作台顶栏动作区已统一按钮视觉语言，顶部代理入口也已收口为单个主入口，避免按钮区和代理区同时堆叠过多元素
+- 当前浅色内容区里的次级按钮已统一为浅底深字，`清空`、`取消` 等按钮不再出现低对比度；暗色侧栏页脚保留独立高对比按钮样式
+- 当前开发服务代理已从会话级配置迁移到系统配置层，系统代理支持多条“路径 -> 完整目标 URL”映射；终端配置弹窗不再维护代理，旧代理会在升级时自动迁入系统代理表
+- 当前系统配置页已把系统代理配置抬升为独立区块，并在空配置时保留空白编辑行；“返回工作台”与浅灰底次级按钮也已继续收口到高对比样式
 - 当前工作阶段已从核心实现切换为分析、验证与交付收口
 - Linux / WSL 的实机部署验证仍待完成，验证矩阵和文档收口作为并行工作推进
 

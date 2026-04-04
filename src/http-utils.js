@@ -197,9 +197,33 @@ function stripBasePath(pathname, basePath) {
   return null;
 }
 
+function matchesBasePathRoute(pathname, basePath, targetPath) {
+  return stripBasePath(pathname, basePath) === targetPath;
+}
+
+function collapseProxyBasePath(pathname, proxyPath, basePath) {
+  const normalizedPath = String(pathname || '');
+  const normalizedProxy = String(proxyPath || '').replace(/\/+$/, '');
+  const normalizedBase = String(basePath || '').replace(/\/+$/, '');
+  if (!normalizedPath.startsWith('/') || !normalizedProxy || !normalizedBase) {
+    return null;
+  }
+
+  const prefixedBasePath = `${normalizedProxy}${normalizedBase}`;
+  if (normalizedPath === prefixedBasePath) {
+    return normalizedBase;
+  }
+  if (normalizedPath.startsWith(`${prefixedBasePath}/`)) {
+    return normalizedPath.slice(normalizedProxy.length) || '/';
+  }
+  return null;
+}
+
 module.exports = {
+  collapseProxyBasePath,
   getRequestContext,
   joinBasePath,
+  matchesBasePathRoute,
   normalizeClientPath,
   parseCookies,
   readRequestBody,

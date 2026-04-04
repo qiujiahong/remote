@@ -134,6 +134,7 @@
     sessionConfigTitle: document.querySelector('#session-config-title'),
     serviceProxyAdd: document.querySelector('#service-proxy-add'),
     serviceProxyList: document.querySelector('#service-proxy-list'),
+    serviceProxySummary: document.querySelector('#service-proxy-summary'),
     sessionList: document.querySelector('#session-list'),
     sidebar: document.querySelector('#sidebar'),
     sidebarToggleButton: document.querySelector('#sidebar-toggle-button'),
@@ -365,6 +366,7 @@
   }
   elements.serviceProxyAdd?.addEventListener('click', () => {
     appendServiceProxyRow();
+    elements.serviceProxyList?.lastElementChild?.querySelector('[data-service-proxy-path]')?.focus();
   });
   elements.serviceProxyList?.addEventListener('click', handleServiceProxyListClick);
   document.addEventListener('click', handleDocumentClick);
@@ -483,7 +485,6 @@
       cwd: state.runtime?.systemWorkdirRoot || state.runtime?.defaultWorkdir || '',
       runtimeMode: 'tooling',
       shell: state.runtime?.defaultShell || '',
-      serviceProxies: [],
       startupCommand: '',
     });
     if (!config) {
@@ -608,16 +609,15 @@
   }
 
   function renderRuntimeStatus() {
-    const workspaceSession = getWorkspaceContextSession();
-    const proxyUrls = buildSessionProxyUrls(workspaceSession);
+    const proxyUrl = buildRuntimeProxyUrls()[0] || '';
     if (elements.proxyUrlLink) {
-      if (proxyUrls.length > 0) {
+      if (proxyUrl) {
         elements.proxyUrlLink.classList.remove('hidden');
-        elements.proxyUrlLink.innerHTML = proxyUrls.map((proxyUrl) => `
-          <a class="status-pill proxy-url-chip" href="${escapeHtml(proxyUrl)}" target="_blank" rel="noreferrer noopener" title="${escapeHtml(proxyUrl)}">
+        elements.proxyUrlLink.innerHTML = `
+          <a class="workspace-action-pill proxy-url-chip" href="${escapeHtml(proxyUrl)}" target="_blank" rel="noreferrer noopener" title="${escapeHtml(proxyUrl)}">
             ${escapeHtml(proxyUrl)}
           </a>
-        `).join('');
+        `;
       } else {
         elements.proxyUrlLink.classList.add('hidden');
         elements.proxyUrlLink.innerHTML = '';
@@ -2392,31 +2392,14 @@
       return [];
     }
     const prefix = String(state.runtime?.publicUrlPrefix || '').replace(/\/+$/, '');
-    return getSessionServiceProxies(session)
+    return (Array.isArray(state.runtime?.serviceProxies) ? state.runtime.serviceProxies : [])
       .map((proxy) => proxy?.proxyPath)
       .filter(Boolean)
       .map((proxyPath) => (prefix ? `${prefix}${proxyPath}` : proxyPath));
   }
 
-  function getSessionServiceProxies(session) {
-    if (!session) {
-      return [];
-    }
-    if (Array.isArray(session.serviceProxies) && session.serviceProxies.length > 0) {
-      return session.serviceProxies
-        .filter((proxy) => proxy?.proxyPath && proxy?.proxyPort)
-        .map((proxy) => ({
-          proxyPath: proxy.proxyPath,
-          proxyPort: proxy.proxyPort,
-        }));
-    }
-    if (session.proxyPath && session.proxyPort) {
-      return [{
-        proxyPath: session.proxyPath,
-        proxyPort: session.proxyPort,
-      }];
-    }
-    return [];
+  function buildRuntimeProxyUrls() {
+    return buildSessionProxyUrls(null);
   }
 
   function hasClientPermission(permissionKey) {
@@ -2770,7 +2753,6 @@
     elements.configCwd.value = session.cwd || state.runtime?.systemWorkdirRoot || state.runtime?.defaultWorkdir || '';
     elements.configRuntimeMode.value = 'tooling';
     elements.configShell.value = session.shell || state.runtime?.defaultShell || '';
-    renderServiceProxyRows(getSessionServiceProxies(session));
     elements.configStartupCommand.value = session.startupCommand || '';
     elements.sessionConfigModal.showModal();
     window.setTimeout(() => elements.configDisplayName.focus(), 0);
@@ -2782,20 +2764,11 @@
 
   async function submitSessionConfigModal(event) {
     event.preventDefault();
-    let serviceProxies;
-    try {
-      serviceProxies = readSessionConfigServiceProxies();
-    } catch (error) {
-      await showAlert(error.message);
-      return;
-    }
-
     const payload = {
       displayName: elements.configDisplayName.value.trim(),
       cwd: elements.configCwd.value.trim(),
       runtimeMode: 'tooling',
       shell: elements.configShell.value.trim(),
-      serviceProxies,
       startupCommand: elements.configStartupCommand.value,
     };
 
@@ -2824,18 +2797,18 @@
     elements.configStartupCommand.focus();
   }
 
-  function renderServiceProxyRows(serviceProxies = []) {
+  function renderServiceProxyRows(serviceProxies = [], { disabled = false } = {}) {
     if (!elements.serviceProxyList) {
       return;
     }
     elements.serviceProxyList.innerHTML = '';
     const source = Array.isArray(serviceProxies) && serviceProxies.length > 0
       ? serviceProxies
-      : [{ proxyPath: '', proxyPort: '' }];
-    source.forEach((proxy) => appendServiceProxyRow(proxy));
+      : [{ proxyPath: '', targetUrl: '' }];
+    source.forEach((proxy) => appendServiceProxyRow(proxy, { disabled }));
   }
 
-  function appendServiceProxyRow(proxy = {}) {
+  function appendServiceProxyRow(proxy = {}, { disabled = false } = {}) {
     if (!elements.serviceProxyList) {
       return;
     }
@@ -2844,13 +2817,13 @@
     row.innerHTML = `
       <label>
         代理路径
-        <input data-service-proxy-path type="text" placeholder="/hello" value="${escapeHtml(String(proxy.proxyPath || ''))}">
+        <input data-service-proxy-path type="text" placeholder="/dagent" value="${escapeHtml(String(proxy.proxyPath || ''))}" ${disabled ? 'disabled' : ''}>
       </label>
       <label>
-        代理端口
-        <input data-service-proxy-port type="number" min="1" max="65535" placeholder="例如 9001" value="${escapeHtml(String(proxy.proxyPort || ''))}">
+        代理目标地址
+        <input data-service-proxy-target-url type="url" placeholder="例如 http://localhost:10002/rules/" value="${escapeHtml(String(proxy.targetUrl || ''))}" ${disabled ? 'disabled' : ''}>
       </label>
-      <button type="button" class="secondary" data-remove-service-proxy>移除</button>
+      <button type="button" class="secondary" data-remove-service-proxy ${disabled ? 'disabled' : ''}>移除</button>
     `;
     elements.serviceProxyList.append(row);
   }
@@ -2866,29 +2839,29 @@
     }
     if (elements.serviceProxyList?.children.length <= 1) {
       const pathInput = row.querySelector('[data-service-proxy-path]');
-      const portInput = row.querySelector('[data-service-proxy-port]');
+      const targetInput = row.querySelector('[data-service-proxy-target-url]');
       if (pathInput) {
         pathInput.value = '';
       }
-      if (portInput) {
-        portInput.value = '';
+      if (targetInput) {
+        targetInput.value = '';
       }
       return;
     }
     row.remove();
   }
 
-  function readSessionConfigServiceProxies() {
+  function readServiceProxyRows() {
     const seenPaths = new Set();
     const proxies = [];
     for (const row of [...(elements.serviceProxyList?.querySelectorAll('.service-proxy-row') || [])]) {
       const proxyPath = String(row.querySelector('[data-service-proxy-path]')?.value || '').trim();
-      const proxyPort = String(row.querySelector('[data-service-proxy-port]')?.value || '').trim();
-      if (!proxyPath && !proxyPort) {
+      const targetUrl = String(row.querySelector('[data-service-proxy-target-url]')?.value || '').trim();
+      if (!proxyPath && !targetUrl) {
         continue;
       }
-      if (!proxyPath || !proxyPort) {
-        throw new Error('每条代理配置都必须同时填写代理路径和代理端口');
+      if (!proxyPath || !targetUrl) {
+        throw new Error('每条代理配置都必须同时填写代理路径和代理目标地址');
       }
       const normalizedPath = proxyPath.startsWith('/') ? proxyPath : `/${proxyPath}`;
       const collapsedPath = normalizedPath.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || '/';
@@ -2899,7 +2872,7 @@
       seenPaths.add(key);
       proxies.push({
         proxyPath: collapsedPath,
-        proxyPort,
+        targetUrl,
       });
     }
     return proxies;
@@ -3181,7 +3154,7 @@
       {
         title: '对外代理入口',
         description: state.runtime?.publicUrlPrefix
-          ? `当前对外服务前缀为 ${state.runtime.publicUrlPrefix}。`
+          ? `当前对外服务前缀为 ${state.runtime.publicUrlPrefix}，系统代理 ${Array.isArray(state.runtime?.serviceProxies) ? state.runtime.serviceProxies.length : 0} 条。`
           : '当前未显式配置对外服务 URL 前缀，因此顶部代理地址不会展示。',
       },
       {
@@ -3220,6 +3193,7 @@
 
   function renderSystemSettings() {
     const canConfigureSystem = isAdminUser(state.me);
+    const serviceProxies = Array.isArray(state.runtime?.serviceProxies) ? state.runtime.serviceProxies : [];
     if (elements.systemPublicUrlPrefix) {
       elements.systemPublicUrlPrefix.value = state.runtime?.publicUrlPrefix || '';
       elements.systemPublicUrlPrefix.disabled = !canConfigureSystem;
@@ -3231,10 +3205,19 @@
     if (elements.systemSettingsSubmit) {
       elements.systemSettingsSubmit.disabled = !canConfigureSystem;
     }
+    renderServiceProxyRows(serviceProxies, { disabled: !canConfigureSystem });
+    if (elements.serviceProxyAdd) {
+      elements.serviceProxyAdd.disabled = !canConfigureSystem;
+    }
+    if (elements.serviceProxySummary) {
+      elements.serviceProxySummary.textContent = serviceProxies.length > 0
+        ? `当前已配置 ${serviceProxies.length} 条系统代理`
+        : '当前未配置系统代理';
+    }
     if (elements.systemSettingsStatus) {
       elements.systemSettingsStatus.textContent = canConfigureSystem
-        ? (state.settings.systemStatusMessage || '系统配置会立即影响新建终端、代理地址展示和默认工作目录。')
-        : '只有管理员可以修改系统配置。';
+        ? (state.settings.systemStatusMessage || '系统配置会立即影响代理入口、根路径转发和默认工作目录；未配置代理时，下方会保留空白编辑行。')
+        : `只有管理员可以修改系统配置；当前系统代理 ${serviceProxies.length} 条。`;
     }
     if (elements.configExportButton) {
       elements.configExportButton.disabled = !canConfigureSystem || state.sessions.length === 0;
@@ -4143,10 +4126,12 @@
     if (!isAdminUser(state.me)) {
       throw new Error('只有管理员可以修改系统配置');
     }
+    const serviceProxies = readServiceProxyRows();
     const response = await api('/api/admin/system-settings', {
       method: 'PATCH',
       body: JSON.stringify({
         publicUrlPrefix: elements.systemPublicUrlPrefix?.value.trim(),
+        serviceProxies,
         systemWorkdirRoot: elements.systemWorkdirRoot?.value.trim(),
       }),
     });
@@ -4154,6 +4139,7 @@
     state.runtime = {
       ...(state.runtime || {}),
       publicUrlPrefix: response.settings.publicUrlPrefix,
+      serviceProxies: response.settings.serviceProxies || [],
       systemWorkdirRoot: response.settings.systemWorkdirRoot,
       defaultWorkdir: response.settings.systemWorkdirRoot,
     };
@@ -4316,8 +4302,8 @@
           <article class="import-review-card">
             <div class="import-review-copy">
               <strong>${escapeHtml(setting.label)}</strong>
-              <span>当前：${escapeHtml(setting.currentValue || '空')}</span>
-              <span>导入：${escapeHtml(setting.importedValue || '空')}</span>
+              <span>当前：${escapeHtml(setting.currentDisplayValue || '空')}</span>
+              <span>导入：${escapeHtml(setting.importedDisplayValue || '空')}</span>
             </div>
             <div class="import-review-actions">
               <label><input type="radio" name="import-setting:${escapeHtml(setting.key)}" value="current" ${review.decisions.settings?.[setting.key] !== 'import' ? 'checked' : ''}> 保留当前</label>
@@ -4366,13 +4352,7 @@
             <div class="import-review-copy">
               <strong>${escapeHtml(session.displayName)}</strong>
               <span>目标目录：${escapeHtml(session.projectedCwd || '—')}</span>
-              ${(Array.isArray(session.serviceProxies) && session.serviceProxies.length > 0)
-                ? `<span>代理配置：${escapeHtml(session.serviceProxies.map((proxy) => `${proxy.proxyPath} -> ${proxy.proxyPort}`).join('，'))}</span>`
-                : ''}
               ${session.existingDisplayName ? `<span>当前已存在同名终端：${escapeHtml(session.existingDisplayName)}</span>` : ''}
-              ${(Array.isArray(session.existingProxyPaths) && session.existingProxyPaths.length > 0)
-                ? `<span>当前已存在同代理路径：${escapeHtml(session.existingProxyPaths.join('，'))}</span>`
-                : ''}
             </div>
             <div class="import-review-actions">
               ${session.requiresChoice ? `

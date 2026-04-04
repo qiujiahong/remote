@@ -40,8 +40,8 @@ npm run deploy:prd
 ## 4. 验证
 
 ```bash
-curl -sS http://127.0.0.1:10002/healthz
-curl -sS http://127.0.0.1:10002/readyz
+curl -sS http://127.0.0.1:10002/remote/healthz
+curl -sS http://127.0.0.1:10002/remote/readyz
 ```
 
 ## 5. 卸载

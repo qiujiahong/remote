@@ -254,6 +254,13 @@
 - [settings_console_header_and_role_member_fix_20260404_220146.md](./achieved_tasks/settings_console_header_and_role_member_fix_20260404_220146.md)
 - [multi_role_user_edit_and_settings_menu_refinement_20260404_221444.md](./achieved_tasks/multi_role_user_edit_and_settings_menu_refinement_20260404_221444.md)
 - [user_delete_entry_and_secondary_button_refinement_20260404_233825.md](./achieved_tasks/user_delete_entry_and_secondary_button_refinement_20260404_233825.md)
+- [healthcheck_base_path_alignment_20260404_234931.md](./achieved_tasks/healthcheck_base_path_alignment_20260404_234931.md)
+- [self_proxy_base_path_canonicalization_20260405_001044.md](./achieved_tasks/self_proxy_base_path_canonicalization_20260405_001044.md)
+- [dagent_proxy_port_conflict_resolution_20260405_060205.md](./achieved_tasks/dagent_proxy_port_conflict_resolution_20260405_060205.md)
+- [workspace_action_bar_unification_20260405_061815.md](./achieved_tasks/workspace_action_bar_unification_20260405_061815.md)
+- [secondary_button_contrast_fix_20260405_063054.md](./achieved_tasks/secondary_button_contrast_fix_20260405_063054.md)
+- [system_service_proxy_configuration_20260405_064751.md](./achieved_tasks/system_service_proxy_configuration_20260405_064751.md)
+- [system_proxy_visibility_and_button_contrast_20260405_072308.md](./achieved_tasks/system_proxy_visibility_and_button_contrast_20260405_072308.md)
 
 ### 8.3 当前阶段进度
 
@@ -284,6 +291,13 @@
 - `TASK-036` 已把用户模型扩展为多角色归属，除 `admin` 用户外其他用户都可编辑且支持多选角色；角色管理中的成员列表现可直接为当前角色添加或移除用户；系统配置左侧菜单未选中态背景也已调浅并更贴近侧栏底色
 - `TASK-037` 已把权限管理重构为“菜单权限 / 工作台权限 / 工作台内终端会话权限”三层结构；上半区按角色配置菜单与工作台全局权限，下半区按用户展示终端会话列表并维护逐会话 ACL；系统配置左侧菜单配色也已重新设计
 - `TASK-038` 已在用户管理列表补齐直接删除入口，非 `admin` 用户可直接从列表删除；`button.secondary` 也已收口为更轻的透明白底样式
+- `TASK-039` 已把健康检查接口收口到工作台基础路径下；默认部署现使用 `/remote/healthz` 和 `/remote/readyz`
+- `TASK-040` 已补齐自指代理前缀与工作台基础路径的 canonical 收口；当 `/dagent` 这类代理前缀误指向当前服务自身端口时，`/dagent/remote/...` 会回收为 `/remote/...`
+- `TASK-041` 已修复 `dagent` Web 与 `remote` PRD 同占 `10002` 的冲突；`dagent` Web 迁到独立端口后，`/dagent` 和 `/dagent-apis` 代理也已改指真实端口
+- `TASK-042` 已统一工作台顶栏动作区的胶囊按钮风格，并把顶部代理地址收口为当前会话的单个主入口
+- `TASK-043` 已修复浅色面板中的次级按钮对比度问题，避免 `清空` 等按钮出现浅底白字
+- `TASK-044` 已把开发服务代理迁到系统配置层，终端配置弹窗不再维护服务代理；系统代理现支持多条“路径 -> 完整目标 URL”映射并兼容历史代理迁移
+- `TASK-045` 已把系统代理配置抬升为系统配置页中的独立区块，并继续收口浅灰底按钮的可读性；“返回工作台”现使用带图标的高对比按钮
 - 当前活动任务扩展为 `TASK-008` 到 `TASK-011`，覆盖跨平台验证、现状差距分析、验证矩阵整理和文档收口
 - `TASK-008` 仍阻塞于 Linux / WSL 实机环境缺失，`TASK-009` 到 `TASK-011` 用于先完成分析与交付准备
 
