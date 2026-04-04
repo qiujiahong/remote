@@ -33,7 +33,7 @@
 | `WEB-018` | 文件模式绑定当前终端工作目录并限制在其范围内 | 已设计（MVP） | 后端按终端 `cwd` 建立工作区根目录，禁止越界访问；从终端模式切到文件模式时，前端默认回到对应会话的工作目录根 |
 | `WEB-019` | 终端模式不显示文件列表，文件浏览仅在文件模式中呈现 | 已设计（MVP） | 终端主视图只保留终端，切换到文件模式后显示完整文件列表 |
 | `WEB-020` | 文件模式提供类 Finder 列表与右键动作 | 已设计（MVP） | 列表含 `.` / `..` 项，支持双击目录、右键下载、重命名、删除、上一级、刷新 |
-| `WEB-021` | 启动后执行命令支持多行文本注入与推荐模板 | 已设计（MVP） | `tmux` 创建会话后逐行写入启动命令，前端弹窗内置 Codex 开发等推荐模板 |
+| `WEB-021` | 启动后执行命令支持多行文本注入与推荐模板 | 已设计（MVP） | `tmux` 创建会话后逐行写入启动命令；终端配置使用全屏弹窗，启动命令字段同一行放置 `Codex 开发` / `清空` 等轻量模板标签 |
 | `WEB-022` | 可选 `code-server` 编辑器侧车与会话生命周期绑定 | 已设计（MVP） | 每个终端会话可按需拉起独立编辑器实例，终端结束或编辑器关闭时回收 |
 | `WEB-023` | `code-server` 通过当前服务的同端口代理暴露并复用工作台登录态 | 已设计（MVP） | 编辑器路径挂在 `/ide/{sessionId}/`，HTTP 与 WebSocket 都经服务代理，编辑器不再要求二次密码 |
 | `WEB-024` | 终端运行时使用工作目录边界约束文件访问范围 | 已设计（MVP） | 通过受控 shell rc 和服务端工作区路径解析把终端文件访问限制在工作目录根内 |
@@ -41,6 +41,9 @@
 | `WEB-026` | 终端工作目录不存在时自动创建，并在失败时返回明确错误 | 已设计（MVP） | Session Manager 在创建/更新终端时先确保工作目录存在 |
 | `WEB-027` | 会话列表支持搜索、拖拽排序、双击打开与右键上下文菜单 | 已设计（MVP） | 搜索和排序状态由前端本地持久化，已连接或已打开会话自动前置，配置/结束/删除走右键菜单，不再依赖内联按钮 |
 | `WEB-028` | 终端会话统一采用开发工具兼容运行环境 | 已设计（MVP） | Session Manager 对外收口为固定兼容开发工具的运行模式，前端不再展示显式运行模式选项 |
+| `WEB-029` | 顶部支持打开当前终端实时工作目录到 VS Code，并允许终端快捷上传下载 | 已设计（MVP） | 前端通过当前目录 API 获取活动终端的实时目录；`u` 触发当前目录上传，`d <path>` 触发当前目录文件/目录下载 |
+| `WEB-030` | 终端会话支持开发服务代理端口和路径配置 | 已设计（MVP） | 会话记录保存 `proxy_port` / `proxy_path`，服务端按最长路径匹配把根路径请求代理到对应本机开发服务 |
+| `WEB-031` | 工作台动作区与终端快捷命令识别基于当前会话上下文，并过滤终端控制序列 | 已设计（MVP） | 前端在会话选择、打开、关闭与恢复时立即重算 `文件模式` / `VS Code 打开` 等能力入口；本地 `commandBuffer` 跟踪前先剥离 ANSI / OSC 控制序列，再识别 `u` 与 `d <path>` |
 | `COMM-001` | 浏览器与服务端需要低延迟双向通信 | 已设计（MVP） | 使用 WebSocket |
 | `COMM-002` | 终端输入输出流推荐使用 WebSocket | 已设计（MVP） | 控制面与数据面拆分 |
 | `COMM-003` | 普通管理动作使用 HTTP API | 已设计（MVP） | 创建、列表、关闭、申请 token |
@@ -78,6 +81,7 @@ MVP 推荐布局：
 - 终端模式主区域：当前终端
 - 文件模式主区域：类 Finder 的列表视图
 - 右上：当前用户、登出按钮、连接状态
+- 全屏终端配置弹窗：基础信息、代理配置、多行启动命令
 
 会话列表交互约束：
 
@@ -85,6 +89,8 @@ MVP 推荐布局：
 - 单击仅选择会话，双击打开终端，右键打开上下文菜单。
 - 搜索词和拖拽排序结果保存在浏览器本地工作区状态中。
 - 已打开或已连接的会话在列表中优先显示，用户再次打开会刷新本地排序。
+- 顶部工作台动作区在系统已配置 `publicUrlPrefix` 且当前会话存在 `proxy_path` 时展示代理地址，并提供 `VS Code 打开` 入口，直接打开当前终端实时工作目录。
+- 顶部工作台动作区基于当前工作台上下文会话即时刷新，不能只依赖 `loadSessions()` 后的全量刷新。
 
 ## 3. 前后端通信分层
 
@@ -106,15 +112,24 @@ MVP 推荐布局：
 - `PATCH /api/files/rename`
 - `DELETE /api/files`
 - `GET /api/admin/users`
+- `GET /api/admin/roles`
 - `GET /api/admin/terminal-access`
 - `GET /api/admin/audit-logs`
 - `POST /api/admin/users`
+- `POST /api/admin/roles`
 - `PATCH /api/admin/users/{id}`
+- `PATCH /api/admin/roles/{key}`
 - `DELETE /api/admin/users/{id}`
+- `DELETE /api/admin/roles/{key}`
 - `PATCH /api/admin/users/{id}/permissions`
+- `PATCH /api/admin/roles/{key}/permissions`
 - `PATCH /api/admin/users/{id}/terminal-access`
+- `POST /api/admin/config-bundles/export`
+- `POST /api/admin/config-bundles/import/analyze`
+- `POST /api/admin/config-bundles/import/apply`
 - `POST /api/editor/sessions/{id}/open`
 - `POST /api/editor/sessions/{id}/close`
+- `GET /api/sessions/{id}/current-directory`
 
 ### 3.2 WebSocket
 
@@ -214,6 +229,7 @@ MVP 推荐布局：
 - 路径解析必须拒绝越过根目录的绝对路径、相对路径和符号链接逃逸。
 - 工作区根目录本身不可删除，也不可重命名。
 - 根目录内通过 `.` 表示当前目录，通过 `..` 表示上一级；到达根目录后 `..` 不再继续向上导航。
+- 终端模式下输入 `u` / `d <path>` 时，前端先查询该终端的实时当前目录，再复用同一套上传下载接口处理文件传输。
 
 ### 8.2 `code-server` 侧车模型
 
@@ -223,12 +239,21 @@ MVP 推荐布局：
 - 编辑器访问沿用工作台登录态和权限校验，不再追加独立密码认证层。
 - 终端结束、用户显式关闭编辑器或浏览器检测到编辑器窗口关闭后，都应回收侧车资源。
 - 对外暴露时统一通过 `/ide/{sessionId}/` 反向代理，不直接把侧车裸端口返回给前端。
+- 工作台顶部的 `VS Code 打开` 入口优先以当前终端实时目录作为打开目标；目录查询失败时回退到会话工作目录根。
+- 前端 `commandBuffer` 只用于识别本地快捷命令，不直接等同于原始终端输入流；跟踪前需要剥离 `xterm` 设备探测与 ANSI / OSC 控制序列，避免把终端控制消息误判成用户命令。
 
-### 8.3 工作目录沙箱
+### 8.3 开发代理模型
+
+- 终端会话可选保存 `proxy_port` 与 `proxy_path`。
+- `proxy_path` 挂在工作台服务根路径下，不与 `/remote/`、`/api/`、`/ws/`、`/ide/` 等系统保留路径冲突。
+- 服务端按请求路径做最长前缀匹配，把 HTTP / WebSocket 请求转发到 `127.0.0.1:{proxy_port}`，并保留原始请求路径与查询参数。
+- 前端仅在 `publicUrlPrefix` 非空时展示 `publicUrlPrefix + proxyPath`，用于直接访问当前终端绑定的开发服务。
+
+### 8.4 工作目录沙箱
 
 - 终端创建时，以终端工作目录作为沙箱根目录。
 - macOS 下通过 `sandbox-exec` 启动受约束 shell，工作目录外的文件访问会被拒绝。
-- 会话配置中的 `runtimeMode=workspace` 表示启用工作目录沙箱；`runtimeMode=tooling` 表示跳过沙箱包装，以兼容 `codex` 等依赖宿主机能力的开发工具。
+- 当前实现对外固定为开发工具兼容终端环境，前端不再暴露 `runtimeMode` 选项；工作目录边界继续由受控 shell 与服务端路径校验共同保证。
 - 沙箱 profile 会额外放行宿主机 PATH 中可执行文件及其安装根目录，保证 `codex` 等用户级工具可在受限 shell 中运行。
 - 服务端在列出会话时检查运行中的沙箱 profile 版本，并回传 `sandboxVersion` / `requiresRestart`，用于识别旧会话和“配置已改但终端尚未重开”的存量环境。
 - 文件模式和终端模式共享同一工作目录边界，避免“前端限制”和“终端实际能力”不一致。

@@ -26,6 +26,7 @@ function createServiceFixture() {
     },
     config: {
       defaultWorkdir: workspaceRoot,
+      runtimeDir: baseDir,
     },
     sessionManager: {
       assertSessionPermission: (userId, sessionId, permissionKey) => {
@@ -104,4 +105,21 @@ test('workspace internal sandbox directory is hidden from the file browser root 
   });
 
   assert.equal(result.entries.some((entry) => entry.name === '.rda-session-internal'), false);
+});
+
+test('directory downloads are packaged as tar.gz archives and can be cleaned up', () => {
+  const fixture = createServiceFixture();
+
+  const result = fixture.fileService.getDownloadFile({
+    context: {},
+    sessionId: fixture.session.id,
+    targetPath: path.join(fixture.workspaceRoot, 'subdir'),
+    userId: fixture.session.ownerUserId,
+  });
+
+  assert.equal(result.fileName, 'subdir.tar.gz');
+  assert.equal(fs.existsSync(result.filePath), true);
+  assert.equal(result.size > 0, true);
+  result.cleanup?.();
+  assert.equal(fs.existsSync(result.filePath), false);
 });

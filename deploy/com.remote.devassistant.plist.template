@@ -23,7 +23,7 @@
       <key>RDA_HOST</key>
       <string>127.0.0.1</string>
       <key>RDA_PORT</key>
-      <string>3000</string>
+      <string>10002</string>
       <key>RDA_DATABASE_PATH</key>
       <string>__RUNTIME_DIR__/app.sqlite</string>
       <key>RDA_RUNTIME_DIR</key>

@@ -8,6 +8,7 @@ const {
   stringifyTerminalAccessPermissions,
 } = require('./permissions');
 const { createId } = require('./security');
+const { resolveWorkspacePath, resolveWorkspaceRoot } = require('./workspace-paths');
 const { cleanupWorkspaceSandbox, prepareWorkspaceSandbox } = require('./workspace-sandbox');
 
 class TerminalSessionManager {
@@ -188,7 +189,7 @@ class TerminalSessionManager {
     return this.listSessionsForPermissionConfig(targetUserId);
   }
 
-  createSession({ userId, displayName, cwd, shell, runtimeMode, startupCommand, context }) {
+  createSession({ userId, displayName, cwd, shell, runtimeMode, startupCommand, proxyPath, proxyPort, context }) {
     if (!this.tmuxAdapter.isAvailable()) {
       const error = new Error('tmux is not available');
       error.statusCode = 503;
@@ -204,11 +205,17 @@ class TerminalSessionManager {
       throw error;
     }
 
-    const resolvedCwd = resolveExistingDirectory(cwd || this.config.defaultWorkdir, this.config.defaultWorkdir);
+    const resolvedCwd = resolveExistingDirectory(cwd || this.config.systemWorkdirRoot || this.config.defaultWorkdir, {
+      fallback: this.config.systemWorkdirRoot || this.config.defaultWorkdir,
+      workspaceRoot: this.config.systemWorkdirRoot || this.config.defaultWorkdir,
+    });
     const resolvedShell = shell || this.config.defaultShell;
     const resolvedRuntimeMode = normalizeRuntimeMode(runtimeMode);
     const nextDisplayName = normalizeSessionDisplayName(displayName || path.basename(resolvedCwd) || 'terminal');
+    const nextProxyPort = normalizeProxyPort(proxyPort);
+    const nextProxyPath = normalizeProxyPath(proxyPath);
     this.assertUniqueDisplayName(userId, nextDisplayName);
+    this.assertUniqueProxyPath(nextProxyPath);
     const id = createId();
     const tmuxSessionName = `rda-${id}`;
     const now = new Date().toISOString();
@@ -223,6 +230,8 @@ class TerminalSessionManager {
         shell: resolvedShell,
         runtimeMode: resolvedRuntimeMode,
         startupCommand: String(startupCommand || ''),
+        proxyPath: nextProxyPath,
+        proxyPort: nextProxyPort,
         platform: os.platform(),
         tmuxSessionName,
         createdAt: now,
@@ -246,6 +255,8 @@ class TerminalSessionManager {
           shell: resolvedShell,
           runtimeMode: resolvedRuntimeMode,
           startupCommand: String(startupCommand || ''),
+          proxyPath: nextProxyPath,
+          proxyPort: nextProxyPort,
         },
       });
     } catch (error) {
@@ -261,7 +272,7 @@ class TerminalSessionManager {
     return this.db.getTerminalSessionById(id);
   }
 
-  updateSessionConfig({ userId, sessionId, displayName, cwd, shell, runtimeMode, startupCommand, context }) {
+  updateSessionConfig({ userId, sessionId, displayName, cwd, shell, runtimeMode, startupCommand, proxyPath, proxyPort, context }) {
     const session = this.reconcileSessionState(this.assertSessionPermission(userId, sessionId, 'terminal.configure'));
     if (session.status === 'RUNNING') {
       const error = new Error('Please detach from the terminal before editing its config');
@@ -270,12 +281,18 @@ class TerminalSessionManager {
       throw error;
     }
 
-    const resolvedCwd = resolveExistingDirectory(cwd || session.cwd || this.config.defaultWorkdir, this.config.defaultWorkdir);
+    const resolvedCwd = resolveExistingDirectory(cwd || session.cwd || this.config.systemWorkdirRoot || this.config.defaultWorkdir, {
+      fallback: session.cwd || this.config.systemWorkdirRoot || this.config.defaultWorkdir,
+      workspaceRoot: this.config.systemWorkdirRoot || this.config.defaultWorkdir,
+    });
     const resolvedShell = shell || session.shell || this.config.defaultShell;
     const resolvedRuntimeMode = normalizeRuntimeMode(runtimeMode || session.runtimeMode);
     const nextDisplayName = normalizeSessionDisplayName(displayName || path.basename(resolvedCwd) || session.displayName || 'terminal');
     const nextStartupCommand = String(startupCommand || '');
+    const nextProxyPort = normalizeProxyPort(proxyPort);
+    const nextProxyPath = normalizeProxyPath(proxyPath);
     this.assertUniqueDisplayName(session.ownerUserId, nextDisplayName, session.id);
+    this.assertUniqueProxyPath(nextProxyPath, session.id);
 
     try {
       this.db.updateTerminalSessionState(session.id, {
@@ -284,6 +301,8 @@ class TerminalSessionManager {
         shell: resolvedShell,
         runtimeMode: resolvedRuntimeMode,
         startupCommand: nextStartupCommand,
+        proxyPath: nextProxyPath,
+        proxyPort: nextProxyPort,
       });
     } catch (error) {
       throw normalizeTerminalSessionWriteError(error);
@@ -301,6 +320,8 @@ class TerminalSessionManager {
         shell: resolvedShell,
         runtimeMode: resolvedRuntimeMode,
         startupCommand: nextStartupCommand,
+        proxyPath: nextProxyPath,
+        proxyPort: nextProxyPort,
       },
     });
 
@@ -358,6 +379,37 @@ class TerminalSessionManager {
       terminalSessionId: sessionId,
       context,
     });
+  }
+
+  getCurrentWorkingDirectory({ userId, sessionId }) {
+    const session = this.reconcileSessionState(this.assertSessionPermission(userId, sessionId, 'terminal.connect'));
+    if (['EXITED', 'ERROR'].includes(session.status)) {
+      const error = new Error('Terminal session already ended');
+      error.statusCode = 410;
+      error.code = 'SESSION_EXITED';
+      throw error;
+    }
+
+    const workspaceRoot = resolveWorkspaceRoot(session.cwd || this.config.systemWorkdirRoot || this.config.defaultWorkdir);
+    let currentPath = workspaceRoot;
+    try {
+      const paneId = this.tmuxAdapter.getPrimaryPaneId(session.tmuxSessionName);
+      currentPath = this.tmuxAdapter.getPaneCurrentPath(paneId) || workspaceRoot;
+    } catch (error) {
+      currentPath = workspaceRoot;
+    }
+
+    try {
+      currentPath = resolveWorkspacePath(currentPath, workspaceRoot);
+    } catch (error) {
+      currentPath = workspaceRoot;
+    }
+
+    return {
+      currentPath,
+      rootPath: workspaceRoot,
+      sessionId: session.id,
+    };
   }
 
   closeSession({ userId, sessionId, context }) {
@@ -701,23 +753,51 @@ class TerminalSessionManager {
     error.code = 'TERMINAL_NAME_CONFLICT';
     throw error;
   }
+
+  assertUniqueProxyPath(proxyPath, excludeSessionId = null) {
+    if (!proxyPath) {
+      return;
+    }
+
+    const conflict = this.db.getTerminalSessionByProxyPath?.(proxyPath);
+    if (!conflict || String(conflict.id) === String(excludeSessionId || '')) {
+      return;
+    }
+
+    const error = new Error('代理路径已存在');
+    error.statusCode = 409;
+    error.code = 'TERMINAL_PROXY_PATH_CONFLICT';
+    throw error;
+  }
 }
 
-function resolveExistingDirectory(candidate, fallback) {
-  const target = path.resolve(candidate || fallback);
+function resolveExistingDirectory(candidate, { fallback, workspaceRoot } = {}) {
+  const rootPath = workspaceRoot ? path.resolve(workspaceRoot) : path.resolve(fallback || candidate || '/');
+  const target = path.resolve(candidate || fallback || rootPath);
   try {
-    if (!fs.existsSync(target)) {
-      fs.mkdirSync(target, { recursive: true });
+    if (!fs.existsSync(rootPath)) {
+      fs.mkdirSync(rootPath, { recursive: true });
     }
-    if (fs.statSync(target).isDirectory()) {
-      return target;
+    if (!fs.statSync(rootPath).isDirectory()) {
+      const rootError = new Error(`Working directory root is not a directory: ${rootPath}`);
+      rootError.statusCode = 400;
+      rootError.code = 'WORKDIR_ROOT_NOT_DIRECTORY';
+      throw rootError;
     }
-    const directoryError = new Error(`Working directory is not a directory: ${target}`);
+
+    const managedTarget = resolveWorkspacePath(target, rootPath);
+    if (!fs.existsSync(managedTarget)) {
+      fs.mkdirSync(managedTarget, { recursive: true });
+    }
+    if (fs.statSync(managedTarget).isDirectory()) {
+      return managedTarget;
+    }
+    const directoryError = new Error(`Working directory is not a directory: ${managedTarget}`);
     directoryError.statusCode = 400;
     directoryError.code = 'WORKDIR_NOT_DIRECTORY';
     throw directoryError;
   } catch (error) {
-    if (error.code === 'WORKDIR_NOT_DIRECTORY') {
+    if (error.code === 'WORKDIR_NOT_DIRECTORY' || error.code === 'WORKDIR_ROOT_NOT_DIRECTORY' || error.code === 'WORKSPACE_PATH_FORBIDDEN') {
       throw error;
     }
     const mkdirError = new Error(`Working directory could not be created: ${target}`);
@@ -725,7 +805,7 @@ function resolveExistingDirectory(candidate, fallback) {
     mkdirError.code = 'WORKDIR_CREATE_FAILED';
     throw mkdirError;
   }
-  return path.resolve(fallback);
+  return path.resolve(fallback || rootPath);
 }
 
 function hasAnyTerminalAccess(permissions) {
@@ -753,7 +833,53 @@ function normalizeTerminalSessionWriteError(error) {
     return conflict;
   }
 
+  if (String(error?.message || '').includes('idx_terminal_sessions_proxy_path_nocase')
+    || String(error?.message || '').includes('UNIQUE constraint failed: terminal_sessions.proxy_path')) {
+    const conflict = new Error('代理路径已存在');
+    conflict.statusCode = 409;
+    conflict.code = 'TERMINAL_PROXY_PATH_CONFLICT';
+    return conflict;
+  }
+
   return error;
+}
+
+function normalizeProxyPort(value) {
+  if (value === undefined || value === null || value === '') {
+    return null;
+  }
+  const parsed = Number.parseInt(String(value), 10);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+    const error = new Error('代理端口必须是 1-65535 的整数');
+    error.statusCode = 400;
+    error.code = 'TERMINAL_PROXY_PORT_INVALID';
+    throw error;
+  }
+  return parsed;
+}
+
+function normalizeProxyPath(value) {
+  const raw = String(value || '').trim();
+  if (!raw) {
+    return '';
+  }
+
+  const normalized = raw.startsWith('/') ? raw : `/${raw}`;
+  const collapsed = normalized.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || '/';
+  const reservedPrefixes = ['/api', '/favicon.ico', '/healthz', '/ide', '/readyz', '/remote', '/ws'];
+  if (collapsed === '/' || reservedPrefixes.some((prefix) => collapsed === prefix || collapsed.startsWith(`${prefix}/`))) {
+    const error = new Error('代理路径不能占用系统根路径');
+    error.statusCode = 400;
+    error.code = 'TERMINAL_PROXY_PATH_INVALID';
+    throw error;
+  }
+  if (!/^\/[A-Za-z0-9._~/-]*$/.test(collapsed)) {
+    const error = new Error('代理路径只能包含字母、数字、-、_、. 和 /');
+    error.statusCode = 400;
+    error.code = 'TERMINAL_PROXY_PATH_INVALID';
+    throw error;
+  }
+  return collapsed;
 }
 
 module.exports = {

@@ -32,6 +32,7 @@
     },
     me: null,
     lastTerminalSessionId: null,
+    pendingUploadRequest: null,
     runtime: null,
     sessionOrder: [],
     sessionSearchQuery: '',
@@ -42,11 +43,19 @@
       auditQuery: '',
       auditStatusMessage: '',
       auditLoading: false,
+      configBundleReview: null,
+      configTransferStatus: '',
+      exportSessionIds: [],
       forceProfileUpdate: false,
       loadingUsers: false,
       permissionStatusMessage: '',
+      roleStatusMessage: '',
+      roles: [],
+      rolesLoaded: false,
       selectedPermissionUserIds: [],
+      selectedRoleKey: '',
       selectedUserId: '',
+      systemStatusMessage: '',
       terminalAccessLoadedUserId: '',
       terminalAccessLoading: false,
       terminalAccessSessions: [],
@@ -77,13 +86,26 @@
     auditLogList: document.querySelector('#audit-log-list'),
     auditLogStatus: document.querySelector('#audit-log-status'),
     auditSearchInput: document.querySelector('#audit-search-input'),
+    configExportButton: document.querySelector('#config-export-button'),
+    configExportSessionList: document.querySelector('#config-export-session-list'),
     configCwd: document.querySelector('#config-cwd'),
     configDisplayName: document.querySelector('#config-display-name'),
+    configImportApply: document.querySelector('#config-import-apply'),
+    configImportCancel: document.querySelector('#config-import-cancel'),
+    configImportInput: document.querySelector('#config-import-input'),
+    configImportPick: document.querySelector('#config-import-pick'),
+    configImportReview: document.querySelector('#config-import-review'),
+    configImportReviewRoles: document.querySelector('#config-import-review-roles'),
+    configImportReviewSessions: document.querySelector('#config-import-review-sessions'),
+    configImportReviewSettings: document.querySelector('#config-import-review-settings'),
     configRuntimeMode: document.querySelector('#config-runtime-mode'),
     configShell: document.querySelector('#config-shell'),
     configStartupCommand: document.querySelector('#config-startup-command'),
+    configTransferStatus: document.querySelector('#config-transfer-status'),
     connectionStatus: document.querySelector('#connection-status'),
     contextMenu: document.querySelector('#context-menu'),
+    configProxyPath: document.querySelector('#config-proxy-path'),
+    configProxyPort: document.querySelector('#config-proxy-port'),
     fileBrowserPanel: document.querySelector('#file-browser-panel'),
     fileBrowserStatus: document.querySelector('#file-browser-status'),
     fileList: document.querySelector('#file-list'),
@@ -98,15 +120,17 @@
     permissionGrid: document.querySelector('#permission-grid'),
     permissionManagementStatus: document.querySelector('#permission-management-status'),
     permissionSave: document.querySelector('#permission-save'),
+    permissionsUserChipList: document.querySelector('#permissions-user-chip-list'),
+    permissionsUserResults: document.querySelector('#permissions-user-results'),
     permissionsUserSearch: document.querySelector('#permissions-user-search'),
-    permissionsUserSelect: document.querySelector('#permissions-user-select'),
+    proxyUrlLink: document.querySelector('#proxy-url-link'),
+    openWorkspaceEditorButton: document.querySelector('#open-workspace-editor-button'),
     profileConfirmPassword: document.querySelector('#profile-confirm-password'),
     profileCurrentPassword: document.querySelector('#profile-current-password'),
     profileError: document.querySelector('#profile-error'),
     profileForm: document.querySelector('#profile-form'),
     profileNextPassword: document.querySelector('#profile-next-password'),
     profileUsername: document.querySelector('#profile-username'),
-    refreshSessionsButton: document.querySelector('#refresh-sessions-button'),
     sessionSearchInput: document.querySelector('#session-search-input'),
     sessionConfigCancel: document.querySelector('#session-config-cancel'),
     sessionConfigCancelTop: document.querySelector('#session-config-cancel-top'),
@@ -122,11 +146,34 @@
     settingsModal: document.querySelector('#settings-modal'),
     settingsOverviewCapabilities: document.querySelector('#settings-overview-capabilities'),
     settingsOverviewRuntime: document.querySelector('#settings-overview-runtime'),
+    roleCreateButton: document.querySelector('#role-create-button'),
+    roleEditorCancel: document.querySelector('#role-editor-cancel'),
+    roleEditorCancelTop: document.querySelector('#role-editor-cancel-top'),
+    roleEditorDelete: document.querySelector('#role-editor-delete'),
+    roleEditorForm: document.querySelector('#role-editor-form'),
+    roleEditorKey: document.querySelector('#role-editor-key'),
+    roleEditorKeyCurrent: document.querySelector('#role-editor-key-current'),
+    roleEditorLabel: document.querySelector('#role-editor-label'),
+    roleEditorModal: document.querySelector('#role-editor-modal'),
+    roleEditorMode: document.querySelector('#role-editor-mode'),
+    roleEditorPermissionGrid: document.querySelector('#role-editor-permission-grid'),
+    roleEditorStatus: document.querySelector('#role-editor-status'),
+    roleEditorSubmit: document.querySelector('#role-editor-submit'),
+    roleEditorTitle: document.querySelector('#role-editor-title'),
+    roleList: document.querySelector('#role-list'),
+    roleManagementStatus: document.querySelector('#role-management-status'),
+    systemPublicUrlPrefix: document.querySelector('#system-public-url-prefix'),
+    systemSettingsForm: document.querySelector('#system-settings-form'),
+    systemSettingsStatus: document.querySelector('#system-settings-status'),
+    systemSettingsSubmit: document.querySelector('#system-settings-submit'),
+    systemWorkdirRoot: document.querySelector('#system-workdir-root'),
     settingsPages: {
       audit: document.querySelector('#settings-page-audit'),
       overview: document.querySelector('#settings-page-overview'),
       profile: document.querySelector('#settings-page-profile'),
       permissions: document.querySelector('#settings-page-permissions'),
+      roles: document.querySelector('#settings-page-roles'),
+      system: document.querySelector('#settings-page-system'),
       users: document.querySelector('#settings-page-users'),
     },
     settingsTabs: [...document.querySelectorAll('[data-settings-tab]')],
@@ -179,7 +226,6 @@
       renderSettingsModal();
     });
   });
-  elements.refreshSessionsButton.addEventListener('click', loadSessions);
   elements.settingsClose.addEventListener('click', closeSettingsModal);
   elements.settingsCloseTop.addEventListener('click', closeSettingsModal);
   elements.settingsModal.addEventListener('cancel', (event) => {
@@ -193,6 +239,9 @@
   }
   elements.systemSettingsButton.addEventListener('click', () => {
     openSettingsModal().catch((error) => showAlert(error.message));
+  });
+  elements.openWorkspaceEditorButton?.addEventListener('click', () => {
+    openCurrentWorkspaceInEditor().catch((error) => showAlert(error.message));
   });
   elements.terminalModeButton.addEventListener('click', () => setWorkspaceMode('terminal'));
   elements.fileModeButton.addEventListener('click', () => {
@@ -233,8 +282,39 @@
     state.settings.auditQuery = elements.auditSearchInput.value.trim().toLowerCase();
     renderAuditLogs();
   });
+  elements.systemSettingsForm?.addEventListener('submit', (event) => {
+    submitSystemSettingsForm(event).catch((error) => {
+      state.settings.systemStatusMessage = error.message;
+      renderSettingsModal();
+    });
+  });
+  elements.configExportButton?.addEventListener('click', () => {
+    exportConfigBundle().catch((error) => {
+      state.settings.configTransferStatus = error.message;
+      renderSettingsModal();
+    });
+  });
+  elements.configImportPick?.addEventListener('click', () => {
+    elements.configImportInput?.click();
+  });
+  elements.configImportInput?.addEventListener('change', (event) => {
+    analyzeConfigBundleImport(event).catch((error) => {
+      state.settings.configTransferStatus = error.message;
+      renderSettingsModal();
+    });
+  });
+  elements.configImportCancel?.addEventListener('click', cancelConfigBundleImport);
+  elements.configImportApply?.addEventListener('click', () => {
+    applyConfigBundleImport().catch((error) => {
+      state.settings.configTransferStatus = error.message;
+      renderSettingsModal();
+    });
+  });
   elements.userCreateButton?.addEventListener('click', () => {
     openUserEditorModal({ mode: 'create' });
+  });
+  elements.roleCreateButton?.addEventListener('click', () => {
+    openRoleEditorModal({ mode: 'create' });
   });
   elements.userPagePrev?.addEventListener('click', () => {
     state.settings.userPage = Math.max(1, Number(state.settings.userPage || 1) - 1);
@@ -259,6 +339,22 @@
   elements.userEditorModal?.addEventListener('cancel', (event) => {
     event.preventDefault();
     closeUserEditorModal();
+  });
+  elements.roleEditorCancel?.addEventListener('click', closeRoleEditorModal);
+  elements.roleEditorCancelTop?.addEventListener('click', closeRoleEditorModal);
+  elements.roleEditorForm?.addEventListener('submit', (event) => {
+    submitRoleEditorForm(event).catch((error) => {
+      elements.roleEditorStatus.textContent = error.message;
+    });
+  });
+  elements.roleEditorDelete?.addEventListener('click', () => {
+    deleteRoleFromEditorModal().catch((error) => {
+      elements.roleEditorStatus.textContent = error.message;
+    });
+  });
+  elements.roleEditorModal?.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    closeRoleEditorModal();
   });
   for (const button of elements.startupPresetButtons) {
     button.addEventListener('click', () => {
@@ -347,6 +443,7 @@
     state.activeSessionId = null;
     state.me = null;
     state.lastTerminalSessionId = null;
+    state.pendingUploadRequest = null;
     state.runtime = null;
     state.sessions = [];
     state.settings.forceProfileUpdate = false;
@@ -354,6 +451,7 @@
     state.settings.permissionStatusMessage = '';
     state.settings.selectedPermissionUserIds = [];
     state.settings.selectedUserId = '';
+    state.settings.systemStatusMessage = '';
     state.settings.terminalAccessLoadedUserId = '';
     state.settings.terminalAccessLoading = false;
     state.settings.terminalAccessSessions = [];
@@ -376,9 +474,11 @@
     const config = await openSessionConfigModal({
       title: '新建终端',
       displayName: '',
-      cwd: state.runtime?.defaultWorkdir || '',
+      cwd: state.runtime?.systemWorkdirRoot || state.runtime?.defaultWorkdir || '',
       runtimeMode: 'tooling',
       shell: state.runtime?.defaultShell || '',
+      proxyPath: '',
+      proxyPort: '',
       startupCommand: '',
     });
     if (!config) {
@@ -460,16 +560,15 @@
         closeTab(sessionId, { preserveSession: false });
       }
     }
-    renderRuntimeStatus();
-    renderWorkspaceCapabilities();
-    renderSessions();
-
     if (state.activeSessionId && !state.sessions.find((session) => session.id === state.activeSessionId)) {
       state.activeSessionId = null;
       persistWorkspaceState();
     }
 
     syncFileBrowserAfterSessionChange();
+    renderRuntimeStatus();
+    renderWorkspaceCapabilities();
+    renderSessions();
   }
 
   function showLogin(errorMessage = '') {
@@ -486,11 +585,14 @@
 
   function renderWorkspaceCapabilities() {
     const canCreateTerminal = hasClientPermission('terminal.create');
-    const canViewFiles = hasActiveSessionPermission('files.view');
+    const workspaceSession = getWorkspaceContextSession();
+    const canViewFiles = hasSessionPermission(workspaceSession, 'files.view');
+    const canOpenEditor = canUseEditor(workspaceSession);
     const locked = Boolean(state.me?.mustChangePassword);
 
     elements.newSessionButton.disabled = locked || !canCreateTerminal;
     elements.fileModeButton.disabled = locked || !canViewFiles;
+    elements.openWorkspaceEditorButton.disabled = locked || !canOpenEditor;
     elements.terminalModeButton.disabled = locked && state.workspaceMode !== 'terminal';
 
     if (!canViewFiles) {
@@ -501,8 +603,20 @@
   }
 
   function renderRuntimeStatus() {
-    if (elements.runtimeStatus) {
-      elements.runtimeStatus.textContent = '';
+    const workspaceSession = getWorkspaceContextSession();
+    const proxyUrl = buildSessionProxyUrl(workspaceSession);
+    if (elements.proxyUrlLink) {
+      if (proxyUrl) {
+        elements.proxyUrlLink.classList.remove('hidden');
+        elements.proxyUrlLink.href = proxyUrl;
+        elements.proxyUrlLink.textContent = proxyUrl;
+        elements.proxyUrlLink.title = proxyUrl;
+      } else {
+        elements.proxyUrlLink.classList.add('hidden');
+        elements.proxyUrlLink.href = '#';
+        elements.proxyUrlLink.textContent = '';
+        elements.proxyUrlLink.title = '';
+      }
     }
   }
 
@@ -547,6 +661,8 @@
       card.addEventListener('click', () => {
         state.activeSessionId = session.id;
         persistWorkspaceState();
+        renderWorkspaceCapabilities();
+        renderRuntimeStatus();
         renderSessions();
       });
       card.addEventListener('dblclick', () => {
@@ -556,6 +672,8 @@
         event.preventDefault();
         state.activeSessionId = session.id;
         persistWorkspaceState();
+        renderWorkspaceCapabilities();
+        renderRuntimeStatus();
         renderSessions();
         showContextMenu(event.clientX, event.clientY, buildSessionContextMenuItems(session));
       });
@@ -761,7 +879,9 @@
           </div>
         </div>
       `;
+      renderWorkspaceCapabilities();
       updateActiveStatus();
+      renderRuntimeStatus();
       return;
     }
 
@@ -784,7 +904,9 @@
       tab.panel.classList.toggle('terminal-hidden', tab.sessionId !== state.activeSessionId);
     }
 
+    renderWorkspaceCapabilities();
     updateActiveStatus();
+    renderRuntimeStatus();
   }
 
   async function openSession(sessionId) {
@@ -858,7 +980,9 @@
 
     terminal.attachCustomKeyEventHandler((event) => handleTerminalKeyEvent(tab, event));
     terminal.onData((data) => {
-      sendTerminalInput(tab, data);
+      sendTerminalInput(tab, data).catch((error) => {
+        showAlert(error.message);
+      });
     });
 
     state.tabs.set(sessionId, tab);
@@ -1200,17 +1324,48 @@
     return true;
   }
 
-  function sendTerminalInput(tab, data, { track = true } = {}) {
+  async function sendTerminalInput(tab, data, { track = true, skipIntercept = false } = {}) {
     if (!data) {
       return;
     }
+    const chars = [...String(data)];
+    let outbound = '';
+    let segment = '';
 
-    if (track) {
-      trackTerminalInput(tab, data);
+    for (const char of chars) {
+      if (char === '\r' || char === '\n') {
+        if (track && segment) {
+          trackTerminalInput(tab, segment);
+        }
+
+        if (!skipIntercept) {
+          const intercepted = await handleTerminalCommandShortcut(tab);
+          if (intercepted) {
+            segment = '';
+            continue;
+          }
+        }
+
+        if (track) {
+          trackTerminalInput(tab, char);
+        }
+        outbound += `${segment}${char}`;
+        segment = '';
+        continue;
+      }
+
+      segment += char;
     }
 
-    if (tab.ws && tab.ws.readyState === WebSocket.OPEN) {
-      tab.ws.send(JSON.stringify({ type: 'terminal.input', data }));
+    if (segment) {
+      if (track) {
+        trackTerminalInput(tab, segment);
+      }
+      outbound += segment;
+    }
+
+    if (outbound && tab.ws && tab.ws.readyState === WebSocket.OPEN) {
+      tab.ws.send(JSON.stringify({ type: 'terminal.input', data: outbound }));
     }
   }
 
@@ -1219,7 +1374,12 @@
       return;
     }
 
-    for (const char of [...String(data)]) {
+    const trackedData = stripTrackedControlSequences(String(data));
+    if (!trackedData) {
+      return;
+    }
+
+    for (const char of [...trackedData]) {
       if (char === '\r' || char === '\n') {
         commitCommandHistory(tab, tab.commandBuffer);
         tab.commandBuffer = '';
@@ -1249,6 +1409,13 @@
     }
   }
 
+  function stripTrackedControlSequences(data) {
+    return String(data || '')
+      .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, '')
+      .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
+      .replace(/\u001b[@-Z\\-_]/g, '');
+  }
+
   function commitCommandHistory(tab, command) {
     const normalized = String(command || '').trimEnd();
     if (!normalized.trim()) {
@@ -1259,6 +1426,61 @@
       if (tab.commandHistory.length > 200) {
         tab.commandHistory.shift();
       }
+    }
+  }
+
+  async function handleTerminalCommandShortcut(tab) {
+    const rawCommand = String(tab.commandBuffer || '');
+    const command = rawCommand.trim();
+    if (!command) {
+      return false;
+    }
+
+    if (command === 'u') {
+      requireSessionPermission(getSessionById(tab.sessionId), 'files.upload', '当前账号没有上传文件的权限');
+      const { currentPath } = await getCurrentSessionDirectory(tab.sessionId, { fallbackToWorkdir: true });
+      commitCommandHistory(tab, rawCommand);
+      tab.commandBuffer = '';
+      tab.historyDraft = '';
+      tab.historyIndex = tab.commandHistory.length;
+      sendTerminalControlInput(tab, '\u0015');
+      triggerFileUpload({
+        directoryPath: currentPath,
+        mode: 'terminal',
+        sessionId: tab.sessionId,
+      });
+      return true;
+    }
+
+    if (command.startsWith('d ')) {
+      requireSessionPermission(getSessionById(tab.sessionId), 'files.download', '当前账号没有下载文件的权限');
+      const requestedPath = command.slice(2).trim();
+      if (!requestedPath) {
+        throw new Error('请输入要下载的文件或目录路径');
+      }
+      const { currentPath } = await getCurrentSessionDirectory(tab.sessionId, { fallbackToWorkdir: true });
+      commitCommandHistory(tab, rawCommand);
+      tab.commandBuffer = '';
+      tab.historyDraft = '';
+      tab.historyIndex = tab.commandHistory.length;
+      sendTerminalControlInput(tab, '\u0015');
+      downloadWorkspacePath({
+        fileName: inferDownloadName(requestedPath),
+        path: resolveClientWorkspacePath(currentPath, requestedPath),
+        sessionId: tab.sessionId,
+      });
+      return true;
+    }
+
+    return false;
+  }
+
+  function sendTerminalControlInput(tab, data) {
+    if (!data) {
+      return;
+    }
+    if (tab.ws && tab.ws.readyState === WebSocket.OPEN) {
+      tab.ws.send(JSON.stringify({ type: 'terminal.input', data }));
     }
   }
 
@@ -1342,6 +1564,7 @@
     elements.terminalStage.classList.toggle('hidden', isFileMode);
     elements.workspaceFileStage.classList.toggle('hidden', !showFilePanel);
     updateActiveStatus();
+    renderRuntimeStatus();
   }
 
   function toggleSidebar() {
@@ -1352,7 +1575,11 @@
 
   function renderSidebarState() {
     elements.workspaceView.classList.toggle('sidebar-collapsed', state.sidebarCollapsed);
-    elements.sidebarToggleButton.textContent = state.sidebarCollapsed ? '展开' : '收起';
+    elements.sidebarToggleButton.innerHTML = state.sidebarCollapsed
+      ? '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.5 12.5 10l-6 5.5" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"/></svg>'
+      : '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4.5 6.5 10l6 5.5" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"/></svg>';
+    elements.sidebarToggleButton.title = state.sidebarCollapsed ? '展开会话列表' : '收起会话列表';
+    elements.sidebarToggleButton.setAttribute('aria-label', elements.sidebarToggleButton.title);
   }
 
   async function refreshFileBrowser() {
@@ -1561,6 +1788,15 @@
         action: () => handleEntryOpen(entry).catch((error) => showAlert(error.message)),
       });
       items.push({
+        label: '下载文件夹',
+        disabled: !hasBoundFileSessionPermission('files.download'),
+        action: () => downloadWorkspacePath({
+          fileName: `${entry.name}.tar.gz`,
+          path: entry.path,
+          sessionId: requireBoundFileSessionId(),
+        }),
+      });
+      items.push({
         label: 'VS Code 打开',
         disabled: !canUseEditor(getBoundFileSession()),
         action: () => openInEditor({
@@ -1679,11 +1915,18 @@
     }
   }
 
-  function triggerFileUpload() {
-    if (!hasBoundFileSessionPermission('files.upload')) {
+  function triggerFileUpload({ directoryPath, mode = 'files', sessionId } = {}) {
+    const effectiveSessionId = sessionId || state.fileBrowser.sessionId;
+    const session = getSessionById(effectiveSessionId);
+    if (!effectiveSessionId || !session || !hasSessionPermission(session, 'files.upload')) {
       showAlert('当前账号没有上传文件的权限');
       return;
     }
+    state.pendingUploadRequest = {
+      directoryPath: directoryPath || state.fileBrowser.currentPath || getPreferredFilePath(effectiveSessionId),
+      mode,
+      sessionId: effectiveSessionId,
+    };
     elements.fileUploadInput.click();
   }
 
@@ -1746,15 +1989,22 @@
   }
 
   async function handleFileUploadSelected(event) {
-    requireSessionPermission(getBoundFileSession(), 'files.upload', '当前账号没有上传文件的权限');
     const files = [...(event.target.files || [])];
     if (files.length === 0) {
+      state.pendingUploadRequest = null;
       return;
     }
 
-    const sessionId = requireBoundFileSessionId();
-    const targetDirectory = state.fileBrowser.currentPath || getPreferredFilePath(sessionId);
-    state.fileBrowser.uploadBusy = true;
+    const pendingUpload = state.pendingUploadRequest || {
+      directoryPath: state.fileBrowser.currentPath || getPreferredFilePath(requireBoundFileSessionId()),
+      mode: 'files',
+      sessionId: requireBoundFileSessionId(),
+    };
+    const sessionId = pendingUpload.sessionId;
+    const targetDirectory = pendingUpload.directoryPath || getPreferredFilePath(sessionId);
+    requireSessionPermission(getSessionById(sessionId), 'files.upload', '当前账号没有上传文件的权限');
+
+    state.fileBrowser.uploadBusy = pendingUpload.mode === 'files';
     state.fileBrowser.statusMessage = `正在上传 ${files.length} 个文件...`;
     renderFileBrowser();
 
@@ -1763,12 +2013,19 @@
         await uploadFile(targetDirectory, file, sessionId);
       }
       state.fileBrowser.statusMessage = `已上传 ${files.length} 个文件`;
-      await loadFileBrowser(targetDirectory, { sessionId });
+      if (pendingUpload.mode === 'files' && state.fileBrowser.sessionId === sessionId) {
+        await loadFileBrowser(targetDirectory, { sessionId });
+      } else {
+        await showAlert(`已上传 ${files.length} 个文件到当前终端目录`, {
+          title: '上传完成',
+        });
+      }
     } catch (error) {
       state.fileBrowser.statusMessage = error.message;
       throw error;
     } finally {
       state.fileBrowser.uploadBusy = false;
+      state.pendingUploadRequest = null;
       elements.fileUploadInput.value = '';
       renderFileBrowser();
     }
@@ -1848,13 +2105,21 @@
 
   function downloadFile(entry) {
     requireSessionPermission(getBoundFileSession(), 'files.download', '当前账号没有下载文件的权限');
-    const params = new URLSearchParams({
+    downloadWorkspacePath({
+      fileName: entry.name,
       path: entry.path,
       sessionId: requireBoundFileSessionId(),
     });
+  }
+
+  function downloadWorkspacePath({ fileName, path: targetPath, sessionId }) {
+    const params = new URLSearchParams({
+      path: targetPath,
+      sessionId,
+    });
     const link = document.createElement('a');
     link.href = appPath(`/api/files/download?${params.toString()}`);
-    link.setAttribute('download', entry.name);
+    link.setAttribute('download', fileName ? '' : '');
     document.body.append(link);
     link.click();
     link.remove();
@@ -1863,6 +2128,28 @@
   async function openInEditor({ path: targetPath, targetType }) {
     const sessionId = requireBoundFileSessionId();
     requireSessionPermission(getSessionById(sessionId), 'terminal.editor', '当前账号没有使用 VS Code 的权限');
+    await openEditorTarget({
+      path: targetPath,
+      sessionId,
+      targetType,
+    });
+  }
+
+  async function openCurrentWorkspaceInEditor() {
+    const session = getWorkspaceContextSession();
+    if (!session) {
+      throw new Error('请先打开终端会话');
+    }
+    requireSessionPermission(session, 'terminal.editor', '当前账号没有使用 VS Code 的权限');
+    const directory = await getCurrentSessionDirectory(session.id, { fallbackToWorkdir: true });
+    await openEditorTarget({
+      path: directory.currentPath,
+      sessionId: session.id,
+      targetType: 'directory',
+    });
+  }
+
+  async function openEditorTarget({ sessionId, path: targetPath, targetType }) {
     const result = await api(`/api/editor/sessions/${sessionId}/open`, {
       method: 'POST',
       body: JSON.stringify({
@@ -1986,6 +2273,19 @@
     return state.activeSessionId;
   }
 
+  function getWorkspaceContextSession() {
+    if (state.fileBrowser.sessionId && state.workspaceMode === 'files') {
+      return getSessionById(state.fileBrowser.sessionId);
+    }
+    if (state.activeSessionId) {
+      return getSessionById(state.activeSessionId);
+    }
+    if (state.lastTerminalSessionId) {
+      return getSessionById(state.lastTerminalSessionId);
+    }
+    return null;
+  }
+
   function getPreferredFilePath(sessionId = state.activeSessionId) {
     return getSessionWorkdir(sessionId);
   }
@@ -2047,6 +2347,47 @@
 
   function getActiveSessionRecord() {
     return getSessionById(state.activeSessionId);
+  }
+
+  async function getCurrentSessionDirectory(sessionId, { fallbackToWorkdir = false } = {}) {
+    try {
+      return await api(`/api/sessions/${sessionId}/current-directory`);
+    } catch (error) {
+      if (!fallbackToWorkdir) {
+        throw error;
+      }
+      const fallbackPath = getSessionWorkdir(sessionId);
+      return {
+        currentPath: fallbackPath,
+        rootPath: getSessionWorkdir(sessionId),
+        sessionId,
+      };
+    }
+  }
+
+  function resolveClientWorkspacePath(basePath, targetPath) {
+    const rawTarget = String(targetPath || '').trim();
+    if (!rawTarget) {
+      return basePath;
+    }
+    if (rawTarget.startsWith('/')) {
+      return rawTarget;
+    }
+    return `${String(basePath || '').replace(/\/+$/, '')}/${rawTarget}`;
+  }
+
+  function inferDownloadName(targetPath) {
+    const normalized = String(targetPath || '').replace(/\/+$/, '');
+    const parts = normalized.split('/').filter(Boolean);
+    return parts.at(-1) || 'download';
+  }
+
+  function buildSessionProxyUrl(session) {
+    if (!session?.proxyPath || !state.runtime?.publicUrlPrefix) {
+      return '';
+    }
+    const prefix = String(state.runtime?.publicUrlPrefix || '').replace(/\/+$/, '');
+    return prefix ? `${prefix}${session.proxyPath}` : session.proxyPath;
   }
 
   function hasClientPermission(permissionKey) {
@@ -2114,6 +2455,9 @@
     renderRuntimeStatus();
     renderWorkspaceMode();
     renderSessions();
+    if (settingsTabNeedsRoleLoad(state.settings.activeTab) && canManagePermissions()) {
+      await ensureSettingsRolesLoaded({ force: true });
+    }
     if (state.settings.activeTab === 'permissions' && canManagePermissions()) {
       await ensureTerminalAccessLoaded({ force: true });
     }
@@ -2277,9 +2621,10 @@
     elements.appDialogTitle.textContent = title;
     elements.appDialogMessage.textContent = message;
     elements.appDialogInputLabel.textContent = inputLabel;
-    elements.appDialogInput.value = defaultValue;
+    elements.appDialogInput.value = requiresInput ? defaultValue : '';
     elements.appDialogInput.placeholder = placeholder;
     elements.appDialogInputShell.classList.toggle('hidden', !requiresInput);
+    elements.appDialogInputShell.hidden = !requiresInput;
     elements.appDialogError.textContent = '';
     elements.appDialogCancel.textContent = cancelLabel;
     elements.appDialogCancel.classList.toggle('hidden', isAlert);
@@ -2398,9 +2743,11 @@
   function openSessionConfigModal(session) {
     elements.sessionConfigTitle.textContent = session.title || '终端配置';
     elements.configDisplayName.value = session.displayName || '';
-    elements.configCwd.value = session.cwd || state.runtime?.defaultWorkdir || '';
+    elements.configCwd.value = session.cwd || state.runtime?.systemWorkdirRoot || state.runtime?.defaultWorkdir || '';
     elements.configRuntimeMode.value = 'tooling';
     elements.configShell.value = session.shell || state.runtime?.defaultShell || '';
+    elements.configProxyPath.value = session.proxyPath || '';
+    elements.configProxyPort.value = session.proxyPort || '';
     elements.configStartupCommand.value = session.startupCommand || '';
     elements.sessionConfigModal.showModal();
     window.setTimeout(() => elements.configDisplayName.focus(), 0);
@@ -2415,6 +2762,8 @@
     const payload = {
       displayName: elements.configDisplayName.value.trim(),
       cwd: elements.configCwd.value.trim(),
+      proxyPath: elements.configProxyPath.value.trim(),
+      proxyPort: elements.configProxyPort.value.trim(),
       runtimeMode: 'tooling',
       shell: elements.configShell.value.trim(),
       startupCommand: elements.configStartupCommand.value,
@@ -2462,6 +2811,9 @@
     if (settingsTabNeedsUserLoad(nextTab)) {
       await ensureSettingsUsersLoaded();
     }
+    if (settingsTabNeedsRoleLoad(nextTab)) {
+      await ensureSettingsRolesLoaded();
+    }
     if (nextTab === 'audit') {
       await ensureAuditLogsLoaded();
     }
@@ -2480,13 +2832,16 @@
   }
 
   async function switchSettingsTab(tab) {
-    if (state.settings.forceProfileUpdate && ['users', 'permissions', 'audit'].includes(tab)) {
+    if (state.settings.forceProfileUpdate && ['system', 'users', 'roles', 'permissions', 'audit'].includes(tab)) {
       return;
     }
     state.settings.activeTab = tab;
     renderSettingsModal();
     if (settingsTabNeedsUserLoad(tab)) {
       await ensureSettingsUsersLoaded();
+    }
+    if (settingsTabNeedsRoleLoad(tab)) {
+      await ensureSettingsRolesLoaded();
     }
     if (tab === 'audit') {
       await ensureAuditLogsLoaded();
@@ -2499,6 +2854,10 @@
       window.setTimeout(() => elements.settingsCloseTop.focus(), 0);
       return;
     }
+    if (tab === 'system') {
+      window.setTimeout(() => elements.systemPublicUrlPrefix?.focus(), 0);
+      return;
+    }
     if (tab === 'profile') {
       window.setTimeout(() => {
         (state.me?.mustChangePassword ? elements.profileCurrentPassword : elements.profileUsername).focus();
@@ -2509,11 +2868,15 @@
       window.setTimeout(() => elements.userCreateButton?.focus(), 0);
       return;
     }
+    if (tab === 'roles') {
+      window.setTimeout(() => elements.roleCreateButton?.focus(), 0);
+      return;
+    }
     if (tab === 'audit') {
       window.setTimeout(() => elements.auditSearchInput?.focus(), 0);
       return;
     }
-    window.setTimeout(() => (elements.permissionsUserSearch || elements.permissionsUserSelect)?.focus(), 0);
+    window.setTimeout(() => elements.permissionsUserSearch?.focus(), 0);
   }
 
   function settingsTabNeedsUserLoad(tab) {
@@ -2521,6 +2884,13 @@
       return false;
     }
     return tab === 'users' || tab === 'permissions';
+  }
+
+  function settingsTabNeedsRoleLoad(tab) {
+    if (state.settings.forceProfileUpdate) {
+      return false;
+    }
+    return tab === 'users' || tab === 'roles' || tab === 'permissions';
   }
 
   async function ensureSettingsUsersLoaded({ force = false } = {}) {
@@ -2563,6 +2933,25 @@
     if (state.settings.activeTab === 'permissions') {
       await ensureTerminalAccessLoaded({ force: true });
     }
+  }
+
+  async function ensureSettingsRolesLoaded({ force = false } = {}) {
+    if (!canManagePermissions()) {
+      renderSettingsModal();
+      return;
+    }
+    if (!force && state.settings.rolesLoaded) {
+      renderSettingsModal();
+      return;
+    }
+
+    const response = await api('/api/admin/roles');
+    state.settings.roles = response.roles || [];
+    state.settings.rolesLoaded = true;
+    if (!state.settings.roles.some((role) => role.key === state.settings.selectedRoleKey)) {
+      state.settings.selectedRoleKey = state.settings.roles.find((role) => role.key !== 'admin')?.key || state.settings.roles[0]?.key || '';
+    }
+    renderSettingsModal();
   }
 
   async function ensureAuditLogsLoaded({ force = false } = {}) {
@@ -2630,7 +3019,7 @@
     const locked = Boolean(state.settings.forceProfileUpdate);
     for (const button of elements.settingsTabs) {
       button.classList.toggle('active', button.dataset.settingsTab === state.settings.activeTab);
-      button.disabled = locked && ['users', 'permissions'].includes(button.dataset.settingsTab);
+      button.disabled = locked && ['system', 'users', 'roles', 'permissions', 'audit'].includes(button.dataset.settingsTab);
     }
 
     elements.settingsClose.disabled = locked;
@@ -2645,7 +3034,9 @@
     }
 
     renderSettingsOverview();
+    renderSystemSettings();
     renderUserManagement();
+    renderRoleManagement();
     renderPermissionManagement();
     renderAuditLogs();
   }
@@ -2654,17 +3045,23 @@
     const runtimeCards = [
       {
         title: '当前账号',
-        description: `${state.me?.username || '—'} · ${state.me?.role || '—'} · ${state.me?.mustChangePassword ? '首次登录待改密' : `${Object.values(state.me?.permissions || {}).filter(Boolean).length} 项权限启用`}`,
+        description: `${state.me?.username || '—'} · ${getRoleLabel(state.me?.role || '—')} · ${state.me?.mustChangePassword ? '首次登录待改密' : `${Object.values(state.me?.permissions || {}).filter(Boolean).length} 项权限启用`}`,
       },
       {
         title: '工作目录边界',
-        description: `默认工作目录 ${state.runtime?.defaultWorkdir || '—'}。终端、文件模式和 VS Code 都被限制在当前会话工作目录根内。`,
+        description: `系统工作目录根为 ${state.runtime?.systemWorkdirRoot || state.runtime?.defaultWorkdir || '—'}。终端、文件模式和 VS Code 都被限制在当前会话工作目录根内。`,
       },
       {
         title: '终端服务',
         description: state.runtime?.tmuxAvailable
           ? `默认 Shell 为 ${state.runtime.defaultShell || '—'}，终端会话可正常创建与附着。`
           : '当前宿主机缺少终端会话运行依赖。',
+      },
+      {
+        title: '对外代理入口',
+        description: state.runtime?.publicUrlPrefix
+          ? `当前对外服务前缀为 ${state.runtime.publicUrlPrefix}。`
+          : '当前未显式配置对外服务 URL 前缀，因此顶部代理地址不会展示。',
       },
       {
         title: '编辑器集成',
@@ -2698,6 +3095,38 @@
         </article>
       `)
       .join('');
+  }
+
+  function renderSystemSettings() {
+    const canConfigureSystem = state.me?.role === 'admin';
+    if (elements.systemPublicUrlPrefix) {
+      elements.systemPublicUrlPrefix.value = state.runtime?.publicUrlPrefix || '';
+      elements.systemPublicUrlPrefix.disabled = !canConfigureSystem;
+    }
+    if (elements.systemWorkdirRoot) {
+      elements.systemWorkdirRoot.value = state.runtime?.systemWorkdirRoot || state.runtime?.defaultWorkdir || '';
+      elements.systemWorkdirRoot.disabled = !canConfigureSystem;
+    }
+    if (elements.systemSettingsSubmit) {
+      elements.systemSettingsSubmit.disabled = !canConfigureSystem;
+    }
+    if (elements.systemSettingsStatus) {
+      elements.systemSettingsStatus.textContent = canConfigureSystem
+        ? (state.settings.systemStatusMessage || '系统配置会立即影响新建终端、代理地址展示和默认工作目录。')
+        : '只有管理员可以修改系统配置。';
+    }
+    if (elements.configExportButton) {
+      elements.configExportButton.disabled = !canConfigureSystem || state.sessions.length === 0;
+    }
+    if (elements.configImportPick) {
+      elements.configImportPick.disabled = !canConfigureSystem;
+    }
+    if (elements.configTransferStatus) {
+      elements.configTransferStatus.textContent = state.settings.configTransferStatus
+        || (canConfigureSystem ? '导入时默认保留当前机器的地址和根目录，可按项切换为导入值。' : '只有管理员可以执行导入导出。');
+    }
+    renderConfigExportSessionList();
+    renderConfigBundleReview();
   }
 
   function renderUserManagement() {
@@ -2752,16 +3181,97 @@
               <span>${escapeHtml(describeUserPermissions(user))}</span>
             </div>
           </div>
-          <span class="settings-user-selection">${String(user.id) === String(state.settings.selectedUserId) ? '当前编辑' : '选择'}</span>
         `;
+        const actions = document.createElement('div');
+        actions.className = 'settings-user-row-actions';
+        const editButton = document.createElement('button');
+        editButton.type = 'button';
+        editButton.className = 'secondary';
+        editButton.textContent = '编辑';
+        editButton.disabled = !canEditUsers || user.role === 'admin';
+        editButton.addEventListener('click', (event) => {
+          event.stopPropagation();
+          state.settings.selectedUserId = String(user.id);
+          openUserEditorModal({ mode: 'edit', user });
+        });
+        const permissionButton = document.createElement('button');
+        permissionButton.type = 'button';
+        permissionButton.className = 'secondary';
+        permissionButton.textContent = '权限配置';
+        permissionButton.disabled = !canManagePermissions() || user.role === 'admin';
+        permissionButton.addEventListener('click', (event) => {
+          event.stopPropagation();
+          openPermissionsForUser(user.id).catch((error) => showAlert(error.message));
+        });
+        actions.append(editButton, permissionButton);
         row.addEventListener('click', () => {
           state.settings.selectedUserId = String(user.id);
           state.settings.userStatusMessage = '';
           renderUserManagement();
-          openUserEditorModal({ mode: 'edit', user });
         });
+        row.append(actions);
         elements.userList.append(row);
       }
+    }
+  }
+
+  function renderRoleManagement() {
+    if (!elements.roleList || !elements.roleManagementStatus) {
+      return;
+    }
+
+    const canEditRoles = canManagePermissions();
+    const roles = state.settings.roles || [];
+    elements.roleCreateButton.disabled = !canEditRoles;
+    elements.roleList.innerHTML = '';
+
+    if (!canEditRoles) {
+      elements.roleManagementStatus.textContent = '当前账号没有角色配置权限';
+      elements.roleList.innerHTML = '<p class="session-meta">当前账号无法查看角色配置。</p>';
+      return;
+    }
+
+    elements.roleManagementStatus.textContent = state.settings.roleStatusMessage || `共 ${roles.length} 个角色`;
+    if (roles.length === 0) {
+      elements.roleList.innerHTML = '<p class="session-meta">当前没有可展示角色。</p>';
+      return;
+    }
+
+    for (const role of roles) {
+      const row = document.createElement('article');
+      row.className = `settings-user-row${role.key === state.settings.selectedRoleKey ? ' active' : ''}`;
+      row.innerHTML = `
+        <div class="settings-user-copy">
+          <div class="settings-user-heading">
+            <strong>${escapeHtml(role.label)}</strong>
+            <span class="settings-role-pill ${escapeHtml(role.key)}">${escapeHtml(role.key)}</span>
+          </div>
+          <div class="settings-user-meta">
+            <span class="settings-user-meta-pill ${role.systemRole ? 'warning' : 'success'}">${escapeHtml(role.systemRole ? '系统角色' : '自定义角色')}</span>
+            <span>${escapeHtml(`${Object.values(role.permissions || {}).filter(Boolean).length} 项权限启用 · ${role.assignedUserCount || 0} 个用户`)}</span>
+          </div>
+        </div>
+      `;
+      const actions = document.createElement('div');
+      actions.className = 'settings-user-row-actions';
+      const editButton = document.createElement('button');
+      editButton.type = 'button';
+      editButton.className = 'secondary';
+      editButton.textContent = '编辑';
+      editButton.disabled = !canEditRoles;
+      editButton.addEventListener('click', (event) => {
+        event.stopPropagation();
+        state.settings.selectedRoleKey = role.key;
+        openRoleEditorModal({ mode: 'edit', role });
+      });
+      actions.append(editButton);
+      row.append(actions);
+      row.addEventListener('click', () => {
+        state.settings.selectedRoleKey = role.key;
+        state.settings.roleStatusMessage = '';
+        renderRoleManagement();
+      });
+      elements.roleList.append(row);
     }
   }
 
@@ -2822,10 +3332,21 @@
     }).join('');
   }
 
+  async function openPermissionsForUser(userId) {
+    const targetId = String(userId);
+    state.settings.selectedUserId = targetId;
+    state.settings.selectedPermissionUserIds = [targetId];
+    state.settings.permissionUserQuery = '';
+    state.settings.permissionStatusMessage = '';
+    state.settings.terminalAccessLoadedUserId = '';
+    await openSettingsModal('permissions');
+    await ensureTerminalAccessLoaded({ force: true });
+    renderSettingsModal();
+  }
+
   function renderPermissionManagement() {
     const canEditPermissions = canManagePermissions();
     const allUsers = state.settings.users.filter((user) => user.role !== 'admin');
-    const catalog = state.runtime?.permissionCatalog || [];
     const selectedUserIds = new Set((state.settings.selectedPermissionUserIds || []).map(String));
     const users = allUsers.filter((user) => (
       matchesSettingsSearch(user.username, state.settings.permissionUserQuery) || selectedUserIds.has(String(user.id))
@@ -2835,23 +3356,10 @@
       elements.permissionsUserSearch.value = state.settings.permissionUserQuery || '';
       elements.permissionsUserSearch.disabled = !canEditPermissions || allUsers.length === 0;
     }
-    elements.permissionsUserSelect.disabled = !canEditPermissions || allUsers.length === 0;
-    elements.permissionSave.disabled = !canEditPermissions || allUsers.length === 0;
+    elements.permissionSave.disabled = !canEditPermissions || allUsers.length === 0 || selectedUserIds.size === 0;
     elements.permissionGrid.innerHTML = '';
     elements.terminalAccessGrid.innerHTML = '';
-    elements.permissionsUserSelect.innerHTML = users
-      .map((user) => `<option value="${escapeHtml(String(user.id))}" ${selectedUserIds.has(String(user.id)) ? 'selected' : ''}>${escapeHtml(user.username)} (${escapeHtml(user.role)})</option>`)
-      .join('');
-
-    elements.permissionsUserSelect.onchange = () => {
-      state.settings.selectedPermissionUserIds = [...elements.permissionsUserSelect.selectedOptions].map((option) => option.value);
-      state.settings.permissionStatusMessage = '';
-      state.settings.terminalAccessLoadedUserId = '';
-      ensureTerminalAccessLoaded({ force: true }).catch((error) => {
-        state.settings.permissionStatusMessage = error.message;
-        renderSettingsModal();
-      });
-    };
+    renderPermissionUserPicker(users, selectedUserIds, canEditPermissions);
 
     if (!canEditPermissions) {
       elements.permissionManagementStatus.textContent = '当前账号没有权限配置权限';
@@ -2877,33 +3385,95 @@
         : '<p class="session-meta">请选择一个或多个用户。</p>';
       return;
     }
-
-    for (const category of ['terminal', 'files', 'system']) {
-      const group = document.createElement('section');
-      group.className = 'permission-group';
-      const title = document.createElement('h4');
-      title.textContent = category === 'terminal' ? '终端权限' : category === 'files' ? '文件权限' : '系统权限';
-      const list = document.createElement('div');
-      list.className = 'permission-list';
-
-      for (const definition of catalog.filter((item) => item.category === category)) {
-        const row = document.createElement('label');
-        row.className = 'permission-row';
-        row.innerHTML = `
-          <input type="checkbox" name="${escapeHtml(globalPermissionFieldName(definition.key))}" ${selectedUser.permissions?.[definition.key] ? 'checked' : ''}>
-          <div>
-            <strong>${escapeHtml(definition.label)}</strong>
-            <span>${escapeHtml(definition.description)}</span>
+    const role = state.settings.roles.find((item) => item.key === selectedUser.role);
+    elements.permissionGrid.innerHTML = `
+      <section class="permission-group permission-summary-card">
+        <h4>角色权限来源</h4>
+        <div class="permission-list">
+          <div class="permission-row permission-row-static">
+            <div>
+              <strong>${escapeHtml(selectedUser.username)}</strong>
+              <span>当前角色：${escapeHtml(role?.label || getRoleLabel(selectedUser.role))} · ${escapeHtml(selectedUser.role)}</span>
+            </div>
           </div>
-        `;
-        list.append(row);
-      }
-
-      group.append(title, list);
-      elements.permissionGrid.append(group);
-    }
+          <div class="permission-row permission-row-static">
+            <div>
+              <strong>权限模板</strong>
+              <span>全局权限按角色统一下发。这里仅配置终端访问范围和终端/文件明细权限。</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    `;
 
     renderTerminalAccessGrid(selectedUser);
+  }
+
+  function renderPermissionUserPicker(users, selectedUserIds, canEditPermissions) {
+    if (elements.permissionsUserChipList) {
+      elements.permissionsUserChipList.innerHTML = '';
+      for (const userId of state.settings.selectedPermissionUserIds || []) {
+        const user = state.settings.users.find((candidate) => String(candidate.id) === String(userId));
+        if (!user) {
+          continue;
+        }
+        const chip = document.createElement('span');
+        chip.className = 'user-chip';
+        chip.innerHTML = `<span>${escapeHtml(user.username)}</span>`;
+        const removeButton = document.createElement('button');
+        removeButton.type = 'button';
+        removeButton.textContent = '×';
+        removeButton.disabled = !canEditPermissions;
+        removeButton.addEventListener('click', () => {
+          togglePermissionUserSelection(user.id, false);
+        });
+        chip.append(removeButton);
+        elements.permissionsUserChipList.append(chip);
+      }
+    }
+
+    if (!elements.permissionsUserResults) {
+      return;
+    }
+    elements.permissionsUserResults.innerHTML = '';
+    if (!canEditPermissions) {
+      return;
+    }
+    if (users.length === 0) {
+      elements.permissionsUserResults.innerHTML = '<p class="session-meta">没有匹配的用户。</p>';
+      return;
+    }
+
+    for (const user of users.slice(0, 12)) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = `user-search-result${selectedUserIds.has(String(user.id)) ? ' active' : ''}`;
+      row.innerHTML = `
+        <strong>${escapeHtml(user.username)}</strong>
+        <span>${selectedUserIds.has(String(user.id)) ? '已选中' : '点击选择'}</span>
+      `;
+      row.addEventListener('click', () => {
+        togglePermissionUserSelection(user.id, !selectedUserIds.has(String(user.id)));
+      });
+      elements.permissionsUserResults.append(row);
+    }
+  }
+
+  function togglePermissionUserSelection(userId, checked) {
+    const nextSelected = new Set((state.settings.selectedPermissionUserIds || []).map(String));
+    if (checked) {
+      nextSelected.add(String(userId));
+    } else {
+      nextSelected.delete(String(userId));
+    }
+    state.settings.selectedPermissionUserIds = [...nextSelected];
+    state.settings.permissionStatusMessage = '';
+    state.settings.terminalAccessLoadedUserId = '';
+    ensureTerminalAccessLoaded({ force: true }).catch((error) => {
+      state.settings.permissionStatusMessage = error.message;
+      renderSettingsModal();
+    });
+    renderSettingsModal();
   }
 
   function renderTerminalAccessGrid(selectedUser) {
@@ -2916,7 +3486,7 @@
     const selectedCount = (state.settings.selectedPermissionUserIds || []).length;
     intro.textContent = selectedCount > 1
       ? `当前以 ${selectedUser.username} 为模板，保存时会把同一套终端访问授权批量应用到已选中的 ${selectedCount} 个用户。`
-      : '终端共享按终端逐项授权。全局权限决定功能上限，这里的终端级权限决定该用户能操作哪些终端与文件。';
+      : '终端共享按终端逐项授权。角色权限决定功能上限，这里的终端级权限决定该用户能操作哪些终端与文件。';
     elements.terminalAccessGrid.append(intro);
 
     if (state.settings.terminalAccessLoading) {
@@ -3038,10 +3608,16 @@
     const canEditUsers = canManageUsers();
     const isEdit = mode === 'edit' && user;
     const immutable = isEdit && user.role === 'admin';
+    const roleOptions = state.settings.roles.length > 0
+      ? state.settings.roles
+      : [{ key: 'member', label: '成员' }, { key: 'admin', label: '管理员' }];
     elements.userEditorMode.value = isEdit ? 'edit' : 'create';
     elements.userEditorId.value = isEdit ? String(user.id) : '';
     elements.userEditorTitle.textContent = isEdit ? `编辑用户` : '新增用户';
     elements.userEditorUsername.value = isEdit ? user.username : '';
+    elements.userEditorRole.innerHTML = roleOptions.map((role) => `
+      <option value="${escapeHtml(role.key)}">${escapeHtml(`${role.label} · ${role.key}`)}</option>
+    `).join('');
     elements.userEditorRole.value = isEdit ? user.role : 'member';
     elements.userEditorPassword.value = '';
     elements.userEditorDelete.classList.toggle('hidden', !isEdit || immutable);
@@ -3055,7 +3631,7 @@
       ? '管理员账号固定拥有全量权限，不可编辑或删除。'
       : isEdit
         ? '支持修改用户名、角色或重置密码。'
-        : '新增用户后首次登录必须先修改密码。';
+        : '新增用户默认自动生成复杂随机密码，首次登录必须先修改密码。';
     elements.userEditorModal.showModal();
     window.setTimeout(() => elements.userEditorUsername.focus(), 0);
   }
@@ -3079,9 +3655,6 @@
       ? state.settings.users.find((user) => String(user.id) === String(targetId))
       : null;
 
-    if (mode === 'create' && !password) {
-      throw new Error('新增用户时必须设置初始密码');
-    }
     if (targetUser?.role === 'admin') {
       throw new Error('管理员账号不可编辑');
     }
@@ -3096,6 +3669,11 @@
       if (response.user.role !== 'admin') {
         state.settings.selectedPermissionUserIds = [String(response.user.id)];
       }
+      if (response.generatedPassword) {
+        await showAlert(`用户 ${response.user.username} 已创建。\n初始随机密码：${response.generatedPassword}\n首次登录必须修改密码。`, {
+          title: '随机密码已生成',
+        });
+      }
     } else {
       await api(`/api/admin/users/${targetId}`, {
         method: 'PATCH',
@@ -3108,6 +3686,130 @@
     closeUserEditorModal();
     await ensureSettingsUsersLoaded({ force: true });
     await refreshCurrentUser();
+    renderSettingsModal();
+  }
+
+  function openRoleEditorModal({ mode = 'create', role = null } = {}) {
+    const canEditRoles = canManagePermissions();
+    const isEdit = mode === 'edit' && role;
+    const immutable = Boolean(role?.immutable);
+    const undeletable = Boolean(role?.immutable || role?.key === 'member');
+    elements.roleEditorMode.value = isEdit ? 'edit' : 'create';
+    elements.roleEditorKeyCurrent.value = isEdit ? role.key : '';
+    elements.roleEditorTitle.textContent = isEdit ? '编辑角色' : '新增角色';
+    elements.roleEditorKey.value = isEdit ? role.key : '';
+    elements.roleEditorLabel.value = isEdit ? role.label : '';
+    elements.roleEditorKey.disabled = !canEditRoles || isEdit;
+    elements.roleEditorLabel.disabled = !canEditRoles || (immutable && role.key === 'admin');
+    elements.roleEditorDelete.classList.toggle('hidden', !isEdit || undeletable);
+    elements.roleEditorDelete.disabled = !canEditRoles || !isEdit || undeletable;
+    elements.roleEditorSubmit.disabled = !canEditRoles || immutable;
+    elements.roleEditorStatus.textContent = immutable
+      ? '管理员角色固定全量权限，不可修改或删除。'
+      : undeletable
+        ? '成员角色默认提供基础能力，可编辑权限但不可删除。'
+      : isEdit
+        ? '角色权限会同步应用到绑定该角色的用户。'
+        : '新角色创建后可直接分配给用户。';
+    renderRoleEditorPermissionGrid(role || {
+      key: 'member',
+      permissions: defaultRolePermissionsForEditor(),
+    }, { disabled: !canEditRoles || immutable });
+    elements.roleEditorModal.showModal();
+    window.setTimeout(() => (isEdit ? elements.roleEditorLabel : elements.roleEditorKey)?.focus(), 0);
+  }
+
+  function renderRoleEditorPermissionGrid(role, { disabled = false } = {}) {
+    elements.roleEditorPermissionGrid.innerHTML = '';
+    const catalog = state.runtime?.permissionCatalog || [];
+    for (const category of ['terminal', 'files', 'system']) {
+      const group = document.createElement('section');
+      group.className = 'permission-group';
+      group.innerHTML = `<h4>${escapeHtml(category === 'terminal' ? '终端权限' : category === 'files' ? '文件权限' : '系统权限')}</h4>`;
+      const list = document.createElement('div');
+      list.className = 'permission-list';
+      for (const definition of catalog.filter((item) => item.category === category)) {
+        const row = document.createElement('label');
+        row.className = 'permission-row';
+        row.innerHTML = `
+          <input type="checkbox" name="${escapeHtml(roleEditorPermissionFieldName(definition.key))}" ${role.permissions?.[definition.key] ? 'checked' : ''} ${disabled ? 'disabled' : ''}>
+          <div>
+            <strong>${escapeHtml(definition.label)}</strong>
+            <span>${escapeHtml(definition.description)}</span>
+          </div>
+        `;
+        list.append(row);
+      }
+      group.append(list);
+      elements.roleEditorPermissionGrid.append(group);
+    }
+  }
+
+  function closeRoleEditorModal() {
+    elements.roleEditorStatus.textContent = '';
+    if (elements.roleEditorModal.open) {
+      elements.roleEditorModal.close();
+    }
+  }
+
+  async function submitRoleEditorForm(event) {
+    event.preventDefault();
+    requireClientPermission('system.managePermissions', '当前账号没有角色配置权限');
+    const mode = elements.roleEditorMode.value === 'edit' ? 'edit' : 'create';
+    const roleKey = mode === 'edit' ? elements.roleEditorKeyCurrent.value : elements.roleEditorKey.value.trim().toLowerCase();
+    const label = elements.roleEditorLabel.value.trim();
+    const permissions = readRoleEditorPermissions();
+
+    if (mode === 'create') {
+      const response = await api('/api/admin/roles', {
+        method: 'POST',
+        body: JSON.stringify({ key: roleKey, label, permissions }),
+      });
+      state.settings.roleStatusMessage = `已创建角色 ${response.role.label}`;
+      state.settings.selectedRoleKey = response.role.key;
+    } else {
+      const response = await api(`/api/admin/roles/${encodeURIComponent(roleKey)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ label }),
+      });
+      await api(`/api/admin/roles/${encodeURIComponent(roleKey)}/permissions`, {
+        method: 'PATCH',
+        body: JSON.stringify({ permissions }),
+      });
+      state.settings.roleStatusMessage = `已更新角色 ${response.role.label}`;
+      state.settings.selectedRoleKey = roleKey;
+    }
+
+    closeRoleEditorModal();
+    await ensureSettingsRolesLoaded({ force: true });
+    await ensureSettingsUsersLoaded({ force: true });
+    await refreshCurrentUser();
+    renderSettingsModal();
+  }
+
+  async function deleteRoleFromEditorModal() {
+    requireClientPermission('system.managePermissions', '当前账号没有角色配置权限');
+    const roleKey = elements.roleEditorKeyCurrent.value;
+    const targetRole = state.settings.roles.find((role) => role.key === roleKey);
+    if (!targetRole) {
+      throw new Error('请选择一个角色');
+    }
+    if (targetRole.immutable) {
+      throw new Error('系统角色不可删除');
+    }
+    if (!await showConfirm(`确定删除角色 ${targetRole.label} 吗？`, {
+      confirmLabel: '删除',
+      title: '删除角色',
+    })) {
+      return;
+    }
+
+    await api(`/api/admin/roles/${encodeURIComponent(roleKey)}`, { method: 'DELETE' });
+    state.settings.roleStatusMessage = `已删除角色 ${targetRole.label}`;
+    state.settings.selectedRoleKey = '';
+    closeRoleEditorModal();
+    await ensureSettingsRolesLoaded({ force: true });
+    await ensureSettingsUsersLoaded({ force: true });
     renderSettingsModal();
   }
 
@@ -3149,11 +3851,6 @@
       return;
     }
 
-    const permissions = {};
-    for (const definition of state.runtime?.permissionCatalog || []) {
-      permissions[definition.key] = Boolean(elements.permissionForm.elements[globalPermissionFieldName(definition.key)]?.checked);
-    }
-
     const grants = (state.settings.terminalAccessSessions || []).map((session) => {
       const sessionPermissions = {};
       for (const definition of state.runtime?.terminalAccessCatalog || []) {
@@ -3168,21 +3865,318 @@
     });
 
     for (const targetId of targetIds) {
-      await api(`/api/admin/users/${targetId}/permissions`, {
-        method: 'PATCH',
-        body: JSON.stringify({ permissions }),
-      });
       await api(`/api/admin/users/${targetId}/terminal-access`, {
         method: 'PATCH',
         body: JSON.stringify({ grants }),
       });
     }
     state.settings.permissionStatusMessage = targetIds.length > 1
-      ? `已批量更新 ${targetIds.length} 个用户的权限`
-      : '全局权限和终端访问授权已更新';
+      ? `已批量更新 ${targetIds.length} 个用户的终端访问授权`
+      : '终端访问授权已更新';
     await ensureSettingsUsersLoaded({ force: true });
     await ensureTerminalAccessLoaded({ force: true });
     await refreshCurrentUser();
+  }
+
+  async function submitSystemSettingsForm(event) {
+    event.preventDefault();
+    if (state.me?.role !== 'admin') {
+      throw new Error('只有管理员可以修改系统配置');
+    }
+    const response = await api('/api/admin/system-settings', {
+      method: 'PATCH',
+      body: JSON.stringify({
+        publicUrlPrefix: elements.systemPublicUrlPrefix?.value.trim(),
+        systemWorkdirRoot: elements.systemWorkdirRoot?.value.trim(),
+      }),
+    });
+    state.settings.systemStatusMessage = '系统配置已保存';
+    state.runtime = {
+      ...(state.runtime || {}),
+      publicUrlPrefix: response.settings.publicUrlPrefix,
+      systemWorkdirRoot: response.settings.systemWorkdirRoot,
+      defaultWorkdir: response.settings.systemWorkdirRoot,
+    };
+    await refreshCurrentUser();
+    renderSettingsModal();
+  }
+
+  function renderConfigExportSessionList() {
+    if (!elements.configExportSessionList) {
+      return;
+    }
+    const sessions = state.sessions || [];
+    const validIds = new Set(sessions.map((session) => session.id));
+    state.settings.exportSessionIds = (state.settings.exportSessionIds || []).filter((sessionId) => validIds.has(sessionId));
+    if (state.settings.exportSessionIds.length === 0) {
+      state.settings.exportSessionIds = sessions.map((session) => session.id);
+    }
+
+    if (sessions.length === 0) {
+      elements.configExportSessionList.innerHTML = '<p class="session-meta">当前没有可导出的终端会话。</p>';
+      return;
+    }
+
+    elements.configExportSessionList.innerHTML = '';
+    for (const session of sessions) {
+      const row = document.createElement('label');
+      row.className = 'settings-export-session-row';
+      row.innerHTML = `
+        <input type="checkbox" ${state.settings.exportSessionIds.includes(session.id) ? 'checked' : ''}>
+        <div>
+          <strong>${escapeHtml(session.displayName)}</strong>
+          <span>${escapeHtml(session.cwd)}</span>
+        </div>
+      `;
+      const checkbox = row.querySelector('input');
+      checkbox.addEventListener('change', () => {
+        toggleExportSessionSelection(session.id, checkbox.checked);
+      });
+      elements.configExportSessionList.append(row);
+    }
+  }
+
+  function toggleExportSessionSelection(sessionId, checked) {
+    const nextSelected = new Set(state.settings.exportSessionIds || []);
+    if (checked) {
+      nextSelected.add(sessionId);
+    } else {
+      nextSelected.delete(sessionId);
+    }
+    state.settings.exportSessionIds = [...nextSelected];
+    renderSystemSettings();
+  }
+
+  async function exportConfigBundle() {
+    if (state.me?.role !== 'admin') {
+      throw new Error('只有管理员可以导出配置');
+    }
+    const sessionIds = state.settings.exportSessionIds || [];
+    const response = await api('/api/admin/config-bundles/export', {
+      method: 'POST',
+      body: JSON.stringify({ sessionIds }),
+    });
+    downloadJsonFile(response.bundle, `rda-config-${formatDateStamp(new Date())}.json`);
+    state.settings.configTransferStatus = `已导出 ${response.bundle.sessions?.length || 0} 个终端会话`;
+    renderSettingsModal();
+  }
+
+  async function analyzeConfigBundleImport(event) {
+    if (state.me?.role !== 'admin') {
+      throw new Error('只有管理员可以导入配置');
+    }
+    const file = event?.target?.files?.[0];
+    if (!file) {
+      return;
+    }
+    const bundle = JSON.parse(await file.text());
+    const response = await api('/api/admin/config-bundles/import/analyze', {
+      method: 'POST',
+      body: JSON.stringify({ bundle }),
+    });
+    state.settings.configBundleReview = {
+      analysis: response.analysis,
+      bundle: response.bundle,
+      decisions: buildDefaultImportDecisions(response.analysis),
+    };
+    state.settings.configTransferStatus = `已载入导入配置，待确认 ${response.analysis.sessions.length} 个终端与 ${response.analysis.roles.length} 个角色`;
+    if (elements.configImportInput) {
+      elements.configImportInput.value = '';
+    }
+    renderSettingsModal();
+  }
+
+  function cancelConfigBundleImport() {
+    state.settings.configBundleReview = null;
+    state.settings.configTransferStatus = '已取消本次导入预览';
+    if (elements.configImportInput) {
+      elements.configImportInput.value = '';
+    }
+    renderSettingsModal();
+  }
+
+  function renderConfigBundleReview() {
+    const review = state.settings.configBundleReview;
+    if (!elements.configImportReview) {
+      return;
+    }
+    elements.configImportReview.classList.toggle('hidden', !review);
+    if (!review) {
+      return;
+    }
+
+    elements.configImportReviewSettings.innerHTML = renderImportSettingCards(review);
+    elements.configImportReviewRoles.innerHTML = renderImportRoleCards(review);
+    elements.configImportReviewSessions.innerHTML = renderImportSessionCards(review);
+
+    bindImportReviewControls();
+  }
+
+  async function applyConfigBundleImport() {
+    const review = state.settings.configBundleReview;
+    if (!review) {
+      throw new Error('请先选择配置文件');
+    }
+
+    const response = await api('/api/admin/config-bundles/import/apply', {
+      method: 'POST',
+      body: JSON.stringify({
+        bundle: review.bundle,
+        decisions: review.decisions,
+      }),
+    });
+    state.settings.configBundleReview = null;
+    state.settings.configTransferStatus = `导入完成：${response.sessions.length} 个终端处理，${response.roles.length} 个角色处理`;
+    await ensureSettingsRolesLoaded({ force: true });
+    await ensureSettingsUsersLoaded({ force: true });
+    await loadSessions();
+    renderSettingsModal();
+  }
+
+  function buildDefaultImportDecisions(analysis) {
+    return {
+      roles: Object.fromEntries((analysis?.roles || [])
+        .filter((role) => role.requiresChoice)
+        .map((role) => [role.key, 'skip'])),
+      sessions: Object.fromEntries((analysis?.sessions || [])
+        .filter((session) => session.requiresChoice)
+        .map((session) => [session.importId, 'skip'])),
+      settings: Object.fromEntries((analysis?.settings || []).map((setting) => [setting.key, setting.recommended || 'current'])),
+    };
+  }
+
+  function renderImportSettingCards(review) {
+    return `
+      <div class="import-review-section">
+        <div class="settings-block-header">
+          <h4>系统配置差异</h4>
+          <p class="session-meta">默认保留当前机器值，避免把旧环境地址和根目录直接覆盖到新机器。</p>
+        </div>
+        ${(review.analysis?.settings || []).map((setting) => `
+          <article class="import-review-card">
+            <div class="import-review-copy">
+              <strong>${escapeHtml(setting.label)}</strong>
+              <span>当前：${escapeHtml(setting.currentValue || '空')}</span>
+              <span>导入：${escapeHtml(setting.importedValue || '空')}</span>
+            </div>
+            <div class="import-review-actions">
+              <label><input type="radio" name="import-setting:${escapeHtml(setting.key)}" value="current" ${review.decisions.settings?.[setting.key] !== 'import' ? 'checked' : ''}> 保留当前</label>
+              <label><input type="radio" name="import-setting:${escapeHtml(setting.key)}" value="import" ${review.decisions.settings?.[setting.key] === 'import' ? 'checked' : ''}> 使用导入值</label>
+            </div>
+          </article>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  function renderImportRoleCards(review) {
+    return `
+      <div class="import-review-section">
+        <div class="settings-block-header">
+          <h4>角色导入</h4>
+          <p class="session-meta">重名角色默认跳过；如果要把导入权限模板覆盖当前角色，可切换为替换。</p>
+        </div>
+        ${(review.analysis?.roles || []).map((role) => `
+          <article class="import-review-card">
+            <div class="import-review-copy">
+              <strong>${escapeHtml(role.label)}</strong>
+              <span>${escapeHtml(role.key)}</span>
+            </div>
+            <div class="import-review-actions">
+              ${role.requiresChoice ? `
+                <label><input type="radio" name="import-role:${escapeHtml(role.key)}" value="skip" ${review.decisions.roles?.[role.key] !== 'replace' ? 'checked' : ''}> 跳过</label>
+                <label><input type="radio" name="import-role:${escapeHtml(role.key)}" value="replace" ${review.decisions.roles?.[role.key] === 'replace' ? 'checked' : ''}> 替换</label>
+              ` : `<span class="settings-user-selection">${escapeHtml(role.identical ? '已一致，自动忽略' : role.action === 'create' ? '将创建' : '系统角色自动忽略')}</span>`}
+            </div>
+          </article>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  function renderImportSessionCards(review) {
+    return `
+      <div class="import-review-section">
+        <div class="settings-block-header">
+          <h4>终端导入</h4>
+          <p class="session-meta">如果导入目录位于旧工作目录根内，系统会自动映射到当前根目录下对应相对路径。</p>
+        </div>
+        ${(review.analysis?.sessions || []).map((session) => `
+          <article class="import-review-card">
+            <div class="import-review-copy">
+              <strong>${escapeHtml(session.displayName)}</strong>
+              <span>目标目录：${escapeHtml(session.projectedCwd || '—')}</span>
+              ${session.proxyPath ? `<span>代理路径：${escapeHtml(session.proxyPath)}</span>` : ''}
+              ${session.existingDisplayName ? `<span>当前已存在同名终端：${escapeHtml(session.existingDisplayName)}</span>` : ''}
+              ${session.existingProxyPath ? `<span>当前已存在同代理路径：${escapeHtml(session.existingProxyPath)}</span>` : ''}
+            </div>
+            <div class="import-review-actions">
+              ${session.requiresChoice ? `
+                <label><input type="radio" name="import-session:${escapeHtml(session.importId)}" value="skip" ${review.decisions.sessions?.[session.importId] !== 'copy' ? 'checked' : ''}> 跳过</label>
+                <label><input type="radio" name="import-session:${escapeHtml(session.importId)}" value="copy" ${review.decisions.sessions?.[session.importId] === 'copy' ? 'checked' : ''}> 创建副本</label>
+              ` : `<span class="settings-user-selection">${escapeHtml(session.identical ? '已一致，自动忽略' : session.action === 'create' ? '将创建' : '将跳过')}</span>`}
+            </div>
+          </article>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  function bindImportReviewControls() {
+    for (const input of document.querySelectorAll('input[name^="import-setting:"]')) {
+      input.addEventListener('change', () => {
+        const key = input.name.split(':')[1];
+        state.settings.configBundleReview.decisions.settings[key] = input.value;
+      });
+    }
+    for (const input of document.querySelectorAll('input[name^="import-role:"]')) {
+      input.addEventListener('change', () => {
+        const key = input.name.split(':')[1];
+        state.settings.configBundleReview.decisions.roles[key] = input.value;
+      });
+    }
+    for (const input of document.querySelectorAll('input[name^="import-session:"]')) {
+      input.addEventListener('change', () => {
+        const key = input.name.split(':')[1];
+        state.settings.configBundleReview.decisions.sessions[key] = input.value;
+      });
+    }
+  }
+
+  function downloadJsonFile(payload, fileName) {
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = fileName;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function formatDateStamp(value) {
+    const date = value instanceof Date ? value : new Date(value);
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}${month}${day}`;
+  }
+
+  function readRoleEditorPermissions() {
+    const permissions = {};
+    for (const definition of state.runtime?.permissionCatalog || []) {
+      permissions[definition.key] = Boolean(elements.roleEditorForm.elements[roleEditorPermissionFieldName(definition.key)]?.checked);
+    }
+    return permissions;
+  }
+
+  function roleEditorPermissionFieldName(permissionKey) {
+    return `role:${permissionKey}`;
+  }
+
+  function defaultRolePermissionsForEditor() {
+    return Object.fromEntries((state.runtime?.permissionCatalog || []).map((definition) => [definition.key, false]));
   }
 
   function canManageUsers() {
@@ -3205,7 +4199,8 @@
   }
 
   function getRoleLabel(role) {
-    return role === 'admin' ? '管理员' : '成员';
+    return state.settings.roles.find((item) => item.key === role)?.label
+      || (role === 'admin' ? '管理员' : role === 'member' ? '成员' : role);
   }
 
   function describeUserPermissions(user) {

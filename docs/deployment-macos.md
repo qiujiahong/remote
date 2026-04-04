@@ -3,10 +3,11 @@
 ## 1. 部署目标
 
 将当前仓库部署为当前用户的 `launchd` 后台服务，开机登录后自动拉起。
+仓库内默认的“发布 PRD”语义，即指部署到这台当前 mac 主机并刷新该 `launchd` 服务。
 
 部署后访问地址：
 
-- `http://127.0.0.1:3000`
+- `http://127.0.0.1:10002/remote/`
 
 ## 2. 前置条件
 
@@ -24,7 +25,7 @@ npm run doctor
 ## 3. 安装
 
 ```bash
-npm run deploy:mac
+npm run deploy:prd
 ```
 
 安装脚本会：
@@ -38,8 +39,8 @@ npm run deploy:mac
 ## 4. 验证
 
 ```bash
-curl -sS http://127.0.0.1:3000/healthz
-curl -sS http://127.0.0.1:3000/readyz
+curl -sS http://127.0.0.1:10002/healthz
+curl -sS http://127.0.0.1:10002/readyz
 ```
 
 ## 5. 卸载

@@ -304,6 +304,9 @@
 | `TASK-022` | 会话列表排序与系统配置交互收口 | 已归档 | Web App, Session Manager, Auth Service, Runtime Routing | [session_list_user_modal_and_permission_refinement_20260404_112805.md](./achieved_tasks/session_list_user_modal_and_permission_refinement_20260404_112805.md) |
 | `TASK-023` | small-project-delivery 复盘与建议沉淀 | 已归档 | Delivery Method, Documentation Handoff | [skill_delivery_advice_20260404_115742.md](./achieved_tasks/skill_delivery_advice_20260404_115742.md) |
 | `TASK-024` | 文件模式会话工作目录对齐修复 | 已归档 | Web App, File Mode, Session Binding | [file_mode_session_root_alignment_20260404_122013.md](./achieved_tasks/file_mode_session_root_alignment_20260404_122013.md) |
+| `TASK-025` | 工作台代理、传输与系统配置交互收口 | 已归档 | Web App, File API, Session Manager, Runtime Routing, Auth Console | [workspace_proxy_transfer_and_system_config_refinement_20260404_145136.md](./achieved_tasks/workspace_proxy_transfer_and_system_config_refinement_20260404_145136.md) |
+| `TASK-026` | 工作台上下文能力刷新与快捷命令缓冲修复 | 已归档 | Web App, Terminal Input Tracking, Workspace Context | [workspace_capability_refresh_20260404_161314.md](./achieved_tasks/workspace_capability_refresh_20260404_161314.md) |
+| `TASK-027` | 角色权限、配置迁移与 PRD 发布约束收口 | 已归档 | Auth Service, Role Model, Config Bundle Import/Export, Web App, Packaging | [role_based_access_import_export_and_prd_delivery_20260404_170112.md](./achieved_tasks/role_based_access_import_export_and_prd_delivery_20260404_170112.md) |
 
 ## 13. 当前阶段范围
 
@@ -333,6 +336,9 @@
 - 当前实现已收口为固定开发工具兼容终端环境，并补齐会话前置排序、分页用户目录弹窗、权限页用户搜索与一键终端授权
 - 当前仓库已补充 `small-project-delivery` 复盘建议文档，用于指导后续类似项目在 scope 升级时从轻量会话包切换到正式任务与验证体系
 - 当前文件模式已修复会话对齐行为，用户从终端模式切入文件模式时会回到对应会话的工作目录根
+- 当前实现已补齐终端快捷上传下载、顶部基于实时目录的 `VS Code 打开`、会话级开发代理，以及系统配置中心内的系统配置页与搜索式权限选人入口
+- 当前实现已修复工作台动作区上下文刷新与快捷命令缓冲污染问题；顶部按钮会随当前会话即时刷新，`u` / `d <path>` 不再受 `xterm` 控制序列干扰
+- 当前实现已补齐角色模型、随机强密码新建用户、配置导出导入预览、全屏终端配置和 PRD 发布约定；系统配置现支持角色配置与环境迁移
 - 当前 macOS 实现已修复 `cd ..` 越过工作目录根后导致真实 cwd 失效的问题
 - 当前工作阶段已从核心实现切换为分析、验证与交付收口
 - Linux / WSL 的实机部署验证仍待完成，验证矩阵和文档收口作为并行工作推进

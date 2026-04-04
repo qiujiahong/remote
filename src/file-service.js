@@ -1,4 +1,6 @@
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const {
   parentPathFor,
@@ -115,10 +117,20 @@ class FileService {
     const workspaceRoot = resolveWorkspaceRoot(session.cwd || this.config.defaultWorkdir);
     const filePath = resolveWorkspacePath(targetPath, workspaceRoot);
     const stat = readStat(filePath);
-    if (!stat.isFile()) {
-      const error = new Error('Target path is not a file');
+    const download = stat.isDirectory()
+      ? buildArchiveDownload(filePath, this.config.runtimeDir)
+      : stat.isFile()
+        ? {
+          cleanup: null,
+          fileName: path.basename(filePath),
+          filePath,
+          size: stat.size,
+        }
+        : null;
+    if (!download) {
+      const error = new Error('Target path must be a file or directory');
       error.statusCode = 400;
-      error.code = 'DOWNLOAD_TARGET_NOT_FILE';
+      error.code = 'DOWNLOAD_TARGET_INVALID';
       throw error;
     }
 
@@ -126,18 +138,15 @@ class FileService {
       context,
       eventType: 'file.downloaded',
       metadata: {
+        archive: stat.isDirectory(),
         sessionId: session.id,
-        size: stat.size,
+        size: download.size,
       },
       targetId: filePath,
       userId,
     });
 
-    return {
-      fileName: path.basename(filePath),
-      filePath,
-      size: stat.size,
-    };
+    return download;
   }
 
   renameEntry({ userId, sessionId, targetPath, nextName, context }) {
@@ -282,6 +291,35 @@ function sanitizeFileName(fileName) {
     return '';
   }
   return baseName;
+}
+
+function buildArchiveDownload(directoryPath, runtimeDir) {
+  const downloadRoot = runtimeDir || os.tmpdir();
+  const tempDir = fs.mkdtempSync(path.join(downloadRoot, 'rda-download-'));
+  const archiveName = `${path.basename(directoryPath)}.tar.gz`;
+  const archivePath = path.join(tempDir, archiveName);
+
+  try {
+    execFileSync('tar', ['-czf', archivePath, '-C', path.dirname(directoryPath), path.basename(directoryPath)], {
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+  } catch (error) {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    const archiveError = new Error('Directory download could not be prepared');
+    archiveError.statusCode = 500;
+    archiveError.code = 'DOWNLOAD_ARCHIVE_FAILED';
+    throw archiveError;
+  }
+
+  const stat = fs.statSync(archivePath);
+  return {
+    cleanup: () => {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    },
+    fileName: archiveName,
+    filePath: archivePath,
+    size: stat.size,
+  };
 }
 
 function compareEntries(left, right) {

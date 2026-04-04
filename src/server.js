@@ -7,6 +7,7 @@ const { createLogger } = require('./logger');
 const { AppDatabase } = require('./db');
 const { AuthService } = require('./auth-service');
 const { CodeServerService } = require('./code-server-service');
+const { ConfigBundleService } = require('./config-bundle-service');
 const { FileService } = require('./file-service');
 const { TerminalSessionManager } = require('./session-manager');
 const { TmuxAdapter } = require('./tmux-adapter');
@@ -33,6 +34,7 @@ const config = createConfig();
 const logger = createLogger(config.logLevel);
 const db = new AppDatabase(config, logger);
 db.initialize();
+hydrateMutableConfig();
 
 const authService = new AuthService({ db, config, logger });
 const tmuxAdapter = new TmuxAdapter(config, logger);
@@ -55,6 +57,13 @@ const codeServerService = new CodeServerService({
   sessionManager,
 });
 const fileService = new FileService({ authService, config, sessionManager });
+const configBundleService = new ConfigBundleService({
+  authService,
+  config,
+  db,
+  sessionManager,
+  updateSystemSettings,
+});
 
 const server = http.createServer(async (req, res) => {
   const context = getRequestContext(req);
@@ -92,6 +101,17 @@ const server = http.createServer(async (req, res) => {
 
     if (isPageMethod && config.basePath && url.pathname === config.basePath) {
       redirect(res, joinBasePath(config.basePath, '/'));
+      return;
+    }
+
+    if (normalizedPath === null && !isReservedRootPath(url.pathname) && isTerminalProxyRequestPath(url.pathname)) {
+      const auth = authenticateRequest(req);
+      if (!auth) {
+        sendJson(res, 401, { error: 'UNAUTHORIZED', message: 'Login required' });
+        return;
+      }
+      assertPasswordChangeSatisfied(auth.user, url.pathname);
+      await proxyTerminalRequest(req, res, auth.user, url);
       return;
     }
 
@@ -203,6 +223,17 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      const currentDirectoryMatch = normalizedPath.match(/^\/api\/sessions\/([^/]+)\/current-directory$/);
+      if (method === 'GET' && currentDirectoryMatch) {
+        assertAnyPermission(auth.user, ['files.view', 'files.upload', 'files.download', 'terminal.editor'], 'Current directory permission is required');
+        const directory = sessionManager.getCurrentWorkingDirectory({
+          sessionId: currentDirectoryMatch[1],
+          userId: auth.user.id,
+        });
+        sendJson(res, 200, directory);
+        return;
+      }
+
       if (method === 'GET' && normalizedPath === '/api/files') {
         assertPermission(auth.user, 'files.view', 'File view permission is required');
         const listing = fileService.listDirectory({
@@ -303,6 +334,8 @@ const server = http.createServer(async (req, res) => {
           displayName: body.displayName,
           cwd: body.cwd,
           shell: body.shell,
+          proxyPath: body.proxyPath,
+          proxyPort: body.proxyPort,
           runtimeMode: body.runtimeMode,
           startupCommand: body.startupCommand,
           context,
@@ -357,6 +390,8 @@ const server = http.createServer(async (req, res) => {
           displayName: body.displayName,
           cwd: body.cwd,
           shell: body.shell,
+          proxyPath: body.proxyPath,
+          proxyPort: body.proxyPort,
           runtimeMode: body.runtimeMode,
           startupCommand: body.startupCommand,
           context,
@@ -383,6 +418,12 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      if (method === 'GET' && normalizedPath === '/api/admin/roles') {
+        assertPermission(auth.user, 'system.managePermissions', 'Permission configuration permission is required');
+        sendJson(res, 200, { roles: authService.listRoles() });
+        return;
+      }
+
       if (method === 'GET' && normalizedPath === '/api/admin/terminal-access') {
         assertPermission(auth.user, 'system.managePermissions', 'Permission configuration permission is required');
         const targetUserId = Number.parseInt(url.searchParams.get('userId') || '', 10);
@@ -405,17 +446,84 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      if (normalizedPath === '/api/admin/system-settings') {
+        assertAdminUser(auth.user);
+        if (method === 'GET') {
+          sendJson(res, 200, { settings: getSystemSettingsPayload() });
+          return;
+        }
+        if (method === 'PATCH') {
+          const body = await readJsonBody(req);
+          const nextSettings = updateSystemSettings({
+            context,
+            publicUrlPrefix: body.publicUrlPrefix,
+            systemWorkdirRoot: body.systemWorkdirRoot,
+            userId: auth.user.id,
+          });
+          sendJson(res, 200, { settings: nextSettings });
+          return;
+        }
+      }
+
+      if (method === 'POST' && normalizedPath === '/api/admin/config-bundles/export') {
+        assertAdminUser(auth.user);
+        const body = await readJsonBody(req);
+        sendJson(res, 200, {
+          bundle: configBundleService.buildExportBundle({
+            sessionIds: body.sessionIds,
+            userId: auth.user.id,
+          }),
+        });
+        return;
+      }
+
+      if (method === 'POST' && normalizedPath === '/api/admin/config-bundles/import/analyze') {
+        assertAdminUser(auth.user);
+        const body = await readJsonBody(req);
+        sendJson(res, 200, configBundleService.analyzeImport({
+          bundle: body.bundle,
+          userId: auth.user.id,
+        }));
+        return;
+      }
+
+      if (method === 'POST' && normalizedPath === '/api/admin/config-bundles/import/apply') {
+        assertAdminUser(auth.user);
+        const body = await readJsonBody(req);
+        sendJson(res, 200, configBundleService.applyImport({
+          actorUserId: auth.user.id,
+          bundle: body.bundle,
+          context,
+          decisions: body.decisions,
+        }));
+        return;
+      }
+
       if (method === 'POST' && normalizedPath === '/api/admin/users') {
         assertPermission(auth.user, 'system.manageUsers', 'User configuration permission is required');
         const body = await readJsonBody(req);
-        const user = authService.createUser({
+        const result = authService.createUser({
           actorUserId: auth.user.id,
           context,
           nextPassword: body.password,
           role: body.role,
           username: body.username,
         });
-        sendJson(res, 201, { user });
+        sendJson(res, 201, result);
+        return;
+      }
+
+      if (method === 'POST' && normalizedPath === '/api/admin/roles') {
+        assertPermission(auth.user, 'system.managePermissions', 'Permission configuration permission is required');
+        const body = await readJsonBody(req);
+        const role = authService.createRole({
+          actorUserId: auth.user.id,
+          context,
+          key: body.key,
+          label: body.label,
+          permissions: body.permissions,
+        });
+        sendJson(res, 201, { role });
         return;
       }
 
@@ -457,6 +565,45 @@ const server = http.createServer(async (req, res) => {
           targetUserId: Number.parseInt(adminPermissionMatch[1], 10),
         });
         sendJson(res, 200, { user });
+        return;
+      }
+
+      const adminRoleMatch = normalizedPath.match(/^\/api\/admin\/roles\/([^/]+)$/);
+      if (method === 'PATCH' && adminRoleMatch) {
+        assertPermission(auth.user, 'system.managePermissions', 'Permission configuration permission is required');
+        const body = await readJsonBody(req);
+        const role = authService.updateRole({
+          actorUserId: auth.user.id,
+          context,
+          label: body.label,
+          targetRoleKey: adminRoleMatch[1],
+        });
+        sendJson(res, 200, { role });
+        return;
+      }
+
+      if (method === 'DELETE' && adminRoleMatch) {
+        assertPermission(auth.user, 'system.managePermissions', 'Permission configuration permission is required');
+        const deleted = authService.deleteRole({
+          actorUserId: auth.user.id,
+          context,
+          targetRoleKey: adminRoleMatch[1],
+        });
+        sendJson(res, 200, deleted);
+        return;
+      }
+
+      const adminRolePermissionMatch = normalizedPath.match(/^\/api\/admin\/roles\/([^/]+)\/permissions$/);
+      if (method === 'PATCH' && adminRolePermissionMatch) {
+        assertPermission(auth.user, 'system.managePermissions', 'Permission configuration permission is required');
+        const body = await readJsonBody(req);
+        const role = authService.updateRolePermissions({
+          actorUserId: auth.user.id,
+          context,
+          permissions: body.permissions,
+          targetRoleKey: adminRolePermissionMatch[1],
+        });
+        sendJson(res, 200, { role });
         return;
       }
 
@@ -519,9 +666,29 @@ createTerminalGateway({
 server.on('upgrade', (req, socket, head) => {
   const url = safeParseUrl(req.url, req.headers.host || `${config.host}:${config.port}`);
   const normalizedPath = url ? stripBasePath(url.pathname, config.basePath) : null;
-  if (!url || normalizedPath === null || !normalizedPath.startsWith('/ide/')) {
-    if (!url || normalizedPath !== '/ws/terminal') {
-      socket.destroy();
+  if (!url) {
+    socket.destroy();
+    return;
+  }
+
+  if (normalizedPath === '/ws/terminal') {
+    return;
+  }
+
+  if (normalizedPath !== null && normalizedPath.startsWith('/ide/')) {
+    const cookies = parseCookies(req);
+    const auth = authService.authenticateRequest(cookies[config.cookieName]);
+    if (!auth) {
+      sendUpgradeError(socket, 401, 'UNAUTHORIZED', 'Login required');
+      return;
+    }
+
+    try {
+      assertPasswordChangeSatisfied(auth.user, normalizedPath);
+      assertPermission(auth.user, 'terminal.editor', 'VS Code permission is required');
+      proxyEditorUpgrade(req, socket, head, auth.user, url, normalizedPath);
+    } catch (error) {
+      sendUpgradeError(socket, error.statusCode || 500, error.code || 'INTERNAL_ERROR', error.message || 'Proxy failed');
     }
     return;
   }
@@ -529,14 +696,21 @@ server.on('upgrade', (req, socket, head) => {
   const cookies = parseCookies(req);
   const auth = authService.authenticateRequest(cookies[config.cookieName]);
   if (!auth) {
-    sendUpgradeError(socket, 401, 'UNAUTHORIZED', 'Login required');
+    if (isTerminalProxyRequestPath(url.pathname) && !isReservedRootPath(url.pathname)) {
+      sendUpgradeError(socket, 401, 'UNAUTHORIZED', 'Login required');
+    } else {
+      socket.destroy();
+    }
     return;
   }
 
   try {
-    assertPasswordChangeSatisfied(auth.user, normalizedPath);
-    assertPermission(auth.user, 'terminal.editor', 'VS Code permission is required');
-    proxyEditorUpgrade(req, socket, head, auth.user, url, normalizedPath);
+    if (isTerminalProxyRequestPath(url.pathname) && !isReservedRootPath(url.pathname)) {
+      assertPasswordChangeSatisfied(auth.user, url.pathname);
+      proxyTerminalUpgrade(req, socket, head, auth.user, url);
+      return;
+    }
+    socket.destroy();
   } catch (error) {
     sendUpgradeError(socket, error.statusCode || 500, error.code || 'INTERNAL_ERROR', error.message || 'Proxy failed');
   }
@@ -580,6 +754,8 @@ function runtimeStatus() {
     defaultWorkdir: config.defaultWorkdir,
     maxTerminalSessionsPerUser: config.maxTerminalSessionsPerUser,
     permissionCatalog: getPermissionCatalog(),
+    publicUrlPrefix: config.publicUrlPrefix || '',
+    systemWorkdirRoot: config.systemWorkdirRoot || config.defaultWorkdir,
     terminalAccessCatalog: getTerminalAccessCatalog(),
     tmuxAvailable: tmuxAdapter.isAvailable(),
     workspaceSandbox: getWorkspaceSandboxStatus(config),
@@ -596,6 +772,7 @@ function enrichSessions(sessions) {
     return {
       ...session,
       editorOpen: codeServerService.hasSessionEditor(session.id),
+      proxyPublicUrl: buildPublicProxyUrl(session.proxyPath),
       requiresRestart: runtime.requiresRestart,
       sandboxVersion: runtime.sandboxVersion,
     };
@@ -625,12 +802,29 @@ function assertAnyPermission(user, permissionKeys, message) {
 }
 
 function sendDownloadFile(res, download) {
+  const cleanup = typeof download.cleanup === 'function' ? download.cleanup : null;
+  let cleaned = false;
+  const finalize = () => {
+    if (!cleanup || cleaned) {
+      return;
+    }
+    cleaned = true;
+    try {
+      cleanup();
+    } catch (error) {
+      logger.warn('Failed to cleanup download artifact', { error: error.message });
+    }
+  };
   res.writeHead(200, {
     'Content-Disposition': buildAttachmentDisposition(download.fileName),
     'Content-Length': download.size,
     'Content-Type': 'application/octet-stream',
   });
-  fs.createReadStream(download.filePath).pipe(res);
+  const stream = fs.createReadStream(download.filePath);
+  stream.on('close', finalize);
+  stream.on('error', finalize);
+  res.on('close', finalize);
+  stream.pipe(res);
 }
 
 function buildAttachmentDisposition(fileName) {
@@ -678,6 +872,43 @@ async function proxyEditorRequest(req, res, user, url, normalizedPath) {
   req.pipe(upstream);
 }
 
+async function proxyTerminalRequest(req, res, user, url) {
+  const target = resolveTerminalProxyTarget(user, url.pathname);
+  const headers = {
+    ...req.headers,
+    host: `${target.host}:${target.port}`,
+    'x-forwarded-host': req.headers.host || '',
+    'x-forwarded-prefix': target.proxyPath,
+    'x-forwarded-proto': req.headers['x-forwarded-proto'] || (config.secureCookies ? 'https' : 'http'),
+  };
+
+  const upstream = http.request({
+    headers,
+    host: target.host,
+    method: req.method,
+    path: `${url.pathname}${url.search || ''}`,
+    port: target.port,
+  }, (upstreamRes) => {
+    const responseHeaders = { ...upstreamRes.headers };
+    rewriteTerminalProxyLocationHeader(responseHeaders, target);
+    res.writeHead(upstreamRes.statusCode || 502, responseHeaders);
+    upstreamRes.pipe(res);
+  });
+
+  upstream.on('error', (error) => {
+    const proxyError = new Error(`开发服务代理失败: ${error.message}`);
+    proxyError.statusCode = 502;
+    proxyError.code = 'TERMINAL_PROXY_FAILED';
+    if (!res.headersSent) {
+      sendError(res, proxyError);
+    } else {
+      res.destroy(proxyError);
+    }
+  });
+
+  req.pipe(upstream);
+}
+
 function proxyEditorUpgrade(req, socket, head, user, url, normalizedPath) {
   const target = codeServerService.getProxyTarget({
     sessionId: parseEditorProxyPath(normalizedPath).sessionId,
@@ -714,7 +945,40 @@ function proxyEditorUpgrade(req, socket, head, user, url, normalizedPath) {
   });
 }
 
-function buildUpgradeHeaders(req) {
+function proxyTerminalUpgrade(req, socket, head, user, url) {
+  const target = resolveTerminalProxyTarget(user, url.pathname);
+  const upstreamSocket = net.connect(target.port, target.host);
+
+  socket.pause();
+  upstreamSocket.once('connect', () => {
+    const headers = buildUpgradeHeaders(req, `${target.host}:${target.port}`);
+    headers.push(['X-Forwarded-Prefix', target.proxyPath]);
+    let requestText = `${req.method || 'GET'} ${url.pathname}${url.search || ''} HTTP/${req.httpVersion}\r\n`;
+    for (const [name, value] of headers) {
+      requestText += `${name}: ${value}\r\n`;
+    }
+    requestText += '\r\n';
+
+    upstreamSocket.write(requestText);
+    if (head.length > 0) {
+      upstreamSocket.write(head);
+    }
+
+    upstreamSocket.pipe(socket);
+    socket.pipe(upstreamSocket);
+    socket.resume();
+  });
+
+  upstreamSocket.on('error', (error) => {
+    socket.destroy(error);
+  });
+
+  socket.on('error', () => {
+    upstreamSocket.destroy();
+  });
+}
+
+function buildUpgradeHeaders(req, host = req.headers.host || `${config.host}:${config.port}`) {
   const headers = [];
   for (let index = 0; index < req.rawHeaders.length; index += 2) {
     const name = req.rawHeaders[index];
@@ -724,7 +988,7 @@ function buildUpgradeHeaders(req) {
     }
     headers.push([name, value]);
   }
-  headers.push(['Host', req.headers.host || `${config.host}:${config.port}`]);
+  headers.push(['Host', host]);
   headers.push(['X-Forwarded-Host', req.headers.host || '']);
   headers.push(['X-Forwarded-Proto', req.headers['x-forwarded-proto'] || (config.secureCookies ? 'https' : 'http')]);
   return headers;
@@ -765,6 +1029,221 @@ function rewriteLocationHeader(headers, sessionId) {
   if (location.startsWith('/')) {
     headers.location = joinBasePath(config.basePath, `/ide/${sessionId}${location}`);
   }
+}
+
+function rewriteTerminalProxyLocationHeader(headers, target) {
+  const location = headers.location;
+  if (!location) {
+    return;
+  }
+
+  if (location.startsWith('http://') || location.startsWith('https://')) {
+    const parsed = new URL(location);
+    if (parsed.port === String(target.port) && parsed.hostname === target.host) {
+      headers.location = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    }
+  }
+}
+
+function hydrateMutableConfig() {
+  const now = new Date().toISOString();
+  const settings = db.getSystemSettings();
+  if (!settings.publicUrlPrefix) {
+    db.upsertSystemSetting({
+      key: 'publicUrlPrefix',
+      updatedAt: now,
+      value: config.publicUrlPrefix || '',
+    });
+  }
+  if (!settings.systemWorkdirRoot) {
+    db.upsertSystemSetting({
+      key: 'systemWorkdirRoot',
+      updatedAt: now,
+      value: config.systemWorkdirRoot || config.defaultWorkdir,
+    });
+  }
+  applyStoredSettings(db.getSystemSettings());
+}
+
+function applyStoredSettings(settings) {
+  const nextPublicUrlPrefix = settings.publicUrlPrefix?.value ?? config.publicUrlPrefix ?? '';
+  const nextSystemWorkdirRoot = settings.systemWorkdirRoot?.value ?? config.systemWorkdirRoot ?? config.defaultWorkdir;
+  config.publicUrlPrefix = normalizePublicUrlPrefix(nextPublicUrlPrefix);
+  config.systemWorkdirRoot = normalizeSystemWorkdirRoot(nextSystemWorkdirRoot);
+  config.defaultWorkdir = config.systemWorkdirRoot;
+}
+
+function getSystemSettingsPayload() {
+  return {
+    publicUrlPrefix: config.publicUrlPrefix || '',
+    systemWorkdirRoot: config.systemWorkdirRoot || config.defaultWorkdir,
+  };
+}
+
+function updateSystemSettings({ userId, context, publicUrlPrefix, systemWorkdirRoot }) {
+  const now = new Date().toISOString();
+  const nextPublicUrlPrefix = publicUrlPrefix === undefined
+    ? config.publicUrlPrefix
+    : normalizePublicUrlPrefix(publicUrlPrefix);
+  const nextSystemWorkdirRoot = systemWorkdirRoot === undefined
+    ? config.systemWorkdirRoot || config.defaultWorkdir
+    : normalizeSystemWorkdirRoot(systemWorkdirRoot);
+
+  db.upsertSystemSetting({
+    key: 'publicUrlPrefix',
+    updatedAt: now,
+    value: nextPublicUrlPrefix,
+  });
+  db.upsertSystemSetting({
+    key: 'systemWorkdirRoot',
+    updatedAt: now,
+    value: nextSystemWorkdirRoot,
+  });
+  applyStoredSettings(db.getSystemSettings());
+
+  authService.writeAuditLog({
+    userId,
+    context,
+    eventType: 'system.settings.updated',
+    targetType: 'system',
+    targetId: 'global',
+    result: 'success',
+    metadata: getSystemSettingsPayload(),
+  });
+
+  return getSystemSettingsPayload();
+}
+
+function normalizePublicUrlPrefix(value) {
+  const raw = String(value || '').trim();
+  if (!raw) {
+    return '';
+  }
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch (error) {
+    const invalid = new Error('系统对外服务 URL 前缀必须是完整的 http/https 地址');
+    invalid.statusCode = 400;
+    invalid.code = 'SYSTEM_PUBLIC_URL_INVALID';
+    throw invalid;
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    const invalid = new Error('系统对外服务 URL 前缀必须使用 http 或 https');
+    invalid.statusCode = 400;
+    invalid.code = 'SYSTEM_PUBLIC_URL_INVALID';
+    throw invalid;
+  }
+  return parsed.toString().replace(/\/+$/, '');
+}
+
+function normalizeSystemWorkdirRoot(value) {
+  const target = path.resolve(String(value || '').trim() || config.systemWorkdirRoot || config.defaultWorkdir);
+  try {
+    if (!fs.existsSync(target)) {
+      fs.mkdirSync(target, { recursive: true });
+    }
+    if (!fs.statSync(target).isDirectory()) {
+      const error = new Error('系统工作目录根必须是目录');
+      error.statusCode = 400;
+      error.code = 'SYSTEM_WORKDIR_ROOT_INVALID';
+      throw error;
+    }
+  } catch (error) {
+    if (error.code === 'SYSTEM_WORKDIR_ROOT_INVALID') {
+      throw error;
+    }
+    const invalid = new Error('系统工作目录根无法创建');
+    invalid.statusCode = 400;
+    invalid.code = 'SYSTEM_WORKDIR_ROOT_CREATE_FAILED';
+    throw invalid;
+  }
+  return target;
+}
+
+function assertAdminUser(user) {
+  if (user?.role === 'admin') {
+    return;
+  }
+  const error = new Error('Only admin can update system settings');
+  error.statusCode = 403;
+  error.code = 'PERMISSION_DENIED';
+  throw error;
+}
+
+function buildPublicProxyUrl(proxyPath) {
+  if (!proxyPath) {
+    return '';
+  }
+  const prefix = String(config.publicUrlPrefix || '').replace(/\/+$/, '');
+  return prefix ? `${prefix}${proxyPath}` : '';
+}
+
+function isReservedRootPath(pathname) {
+  const reserved = new Set([
+    '/',
+    '/api',
+    '/favicon.ico',
+    '/healthz',
+    '/ide',
+    '/readyz',
+    '/ws',
+  ]);
+  if (reserved.has(pathname)) {
+    return true;
+  }
+  if ([...reserved].some((prefix) => prefix !== '/' && pathname.startsWith(`${prefix}/`))) {
+    return true;
+  }
+  return Boolean(config.basePath && (pathname === config.basePath || pathname.startsWith(`${config.basePath}/`)));
+}
+
+function isTerminalProxyRequestPath(pathname) {
+  return Boolean(matchProxySessionByPath(pathname));
+}
+
+function matchProxySessionByPath(pathname) {
+  if (!pathname || pathname === '/') {
+    return null;
+  }
+  const candidates = db.listConfiguredProxySessions()
+    .filter((session) => matchesProxyPath(pathname, session.proxyPath))
+    .sort((left, right) => String(right.proxyPath || '').length - String(left.proxyPath || '').length);
+  return candidates[0] || null;
+}
+
+function matchesProxyPath(pathname, proxyPath) {
+  const targetPath = String(proxyPath || '');
+  if (!targetPath) {
+    return false;
+  }
+  return pathname === targetPath || pathname.startsWith(`${targetPath}/`);
+}
+
+function resolveTerminalProxyTarget(user, pathname) {
+  const matched = matchProxySessionByPath(pathname);
+  if (!matched || !matched.proxyPort) {
+    const error = new Error('Proxy route not found');
+    error.statusCode = 404;
+    error.code = 'TERMINAL_PROXY_NOT_FOUND';
+    throw error;
+  }
+  const session = sessionManager.reconcileSessionState(
+    sessionManager.assertSessionPermission(user.id, matched.id, 'terminal.connect'),
+  );
+  if (['EXITED', 'ERROR'].includes(session.status)) {
+    const error = new Error('Terminal session already ended');
+    error.statusCode = 410;
+    error.code = 'TERMINAL_PROXY_SESSION_EXITED';
+    throw error;
+  }
+
+  return {
+    host: '127.0.0.1',
+    port: matched.proxyPort,
+    proxyPath: matched.proxyPath,
+    sessionId: matched.id,
+  };
 }
 
 function safeParseUrl(rawUrl, host) {

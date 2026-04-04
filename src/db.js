@@ -2,7 +2,7 @@ const { DatabaseSync } = require('node:sqlite');
 const fs = require('node:fs');
 const path = require('node:path');
 const { hashPassword } = require('./security');
-const { stringifyPermissions } = require('./permissions');
+const { BUILTIN_ROLES, defaultPermissionsForRole, stringifyPermissions } = require('./permissions');
 
 class AppDatabase {
   constructor(config, logger) {
@@ -24,6 +24,15 @@ class AppDatabase {
         role TEXT NOT NULL DEFAULT 'admin',
         permissions_json TEXT NOT NULL DEFAULT '{}',
         must_change_password INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS roles (
+        key TEXT PRIMARY KEY,
+        label TEXT NOT NULL,
+        permissions_json TEXT NOT NULL DEFAULT '{}',
+        is_system_role INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -50,6 +59,8 @@ class AppDatabase {
         shell TEXT NOT NULL,
         runtime_mode TEXT NOT NULL DEFAULT 'workspace',
         startup_command TEXT NOT NULL DEFAULT '',
+        proxy_port INTEGER,
+        proxy_path TEXT NOT NULL DEFAULT '',
         platform TEXT NOT NULL,
         tmux_session_name TEXT NOT NULL UNIQUE,
         created_at TEXT NOT NULL,
@@ -96,9 +107,19 @@ class AppDatabase {
         created_at TEXT NOT NULL,
         FOREIGN KEY (user_id) REFERENCES users(id)
       );
+
+      CREATE TABLE IF NOT EXISTS system_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
     `);
 
     this.ensureUserColumns();
+    this.ensureRoleColumns();
+    this.ensureRoleIndexes();
+    this.ensureBuiltinRoles();
+    this.ensureUserRoleRecords();
     this.ensureTerminalSessionColumns();
     this.normalizeTerminalSessionDisplayNames();
     this.ensureTerminalSessionNameUniqueness();
@@ -121,6 +142,23 @@ class AppDatabase {
         ADD COLUMN startup_command TEXT NOT NULL DEFAULT ''
       `);
     }
+    if (!names.has('proxy_port')) {
+      this.db.exec(`
+        ALTER TABLE terminal_sessions
+        ADD COLUMN proxy_port INTEGER
+      `);
+    }
+    if (!names.has('proxy_path')) {
+      this.db.exec(`
+        ALTER TABLE terminal_sessions
+        ADD COLUMN proxy_path TEXT NOT NULL DEFAULT ''
+      `);
+    }
+    this.db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_terminal_sessions_proxy_path_nocase
+      ON terminal_sessions (proxy_path COLLATE NOCASE)
+      WHERE proxy_path IS NOT NULL AND proxy_path != ''
+    `);
   }
 
   ensureTerminalSessionNameUniqueness() {
@@ -192,6 +230,98 @@ class AppDatabase {
         ALTER TABLE users
         ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0
       `);
+    }
+  }
+
+  ensureRoleColumns() {
+    const columns = this.db.prepare(`PRAGMA table_info(roles)`).all();
+    const names = new Set(columns.map((column) => column.name));
+    if (!names.has('label')) {
+      this.db.exec(`
+        ALTER TABLE roles
+        ADD COLUMN label TEXT NOT NULL DEFAULT '角色'
+      `);
+    }
+    if (!names.has('permissions_json')) {
+      this.db.exec(`
+        ALTER TABLE roles
+        ADD COLUMN permissions_json TEXT NOT NULL DEFAULT '{}'
+      `);
+    }
+    if (!names.has('is_system_role')) {
+      this.db.exec(`
+        ALTER TABLE roles
+        ADD COLUMN is_system_role INTEGER NOT NULL DEFAULT 0
+      `);
+    }
+  }
+
+  ensureRoleIndexes() {
+    this.db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_roles_label_nocase
+      ON roles (label COLLATE NOCASE)
+    `);
+  }
+
+  ensureBuiltinRoles() {
+    const now = new Date().toISOString();
+    for (const role of BUILTIN_ROLES) {
+      const permissionsJson = stringifyPermissions(defaultPermissionsForRole(role.key), role.key);
+      this.db.prepare(`
+        INSERT INTO roles (key, label, permissions_json, is_system_role, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET
+          label = CASE WHEN excluded.key = 'admin' THEN excluded.label ELSE roles.label END,
+          permissions_json = CASE WHEN excluded.key = 'admin' THEN excluded.permissions_json ELSE roles.permissions_json END,
+          is_system_role = excluded.is_system_role,
+          updated_at = CASE WHEN excluded.key = 'admin' THEN excluded.updated_at ELSE roles.updated_at END
+      `).run(
+        role.key,
+        role.label,
+        permissionsJson,
+        role.systemRole ? 1 : 0,
+        now,
+        now,
+      );
+    }
+
+    this.db.prepare(`
+      UPDATE users
+      SET permissions_json = ?, updated_at = COALESCE(updated_at, ?)
+      WHERE role = 'admin'
+    `).run(
+      stringifyPermissions({}, 'admin'),
+      now,
+    );
+  }
+
+  ensureUserRoleRecords() {
+    const rows = this.db.prepare(`
+      SELECT role, permissions_json AS permissionsJson
+      FROM users
+      WHERE role IS NOT NULL AND role != ''
+      ORDER BY id ASC
+    `).all();
+
+    const seen = new Set();
+    for (const row of rows) {
+      const roleKey = normalizeRoleKey(row.role);
+      if (seen.has(roleKey) || this.getRoleByKey(roleKey)) {
+        seen.add(roleKey);
+        continue;
+      }
+      seen.add(roleKey);
+      const now = new Date().toISOString();
+      this.db.prepare(`
+        INSERT INTO roles (key, label, permissions_json, is_system_role, created_at, updated_at)
+        VALUES (?, ?, ?, 0, ?, ?)
+      `).run(
+        roleKey,
+        legacyRoleLabel(roleKey),
+        row.permissionsJson || stringifyPermissions(defaultPermissionsForRole(roleKey), roleKey),
+        now,
+        now,
+      );
     }
   }
 
@@ -293,6 +423,106 @@ class AppDatabase {
     );
 
     return this.getUserById(result.lastInsertRowid);
+  }
+
+  getRoleByKey(key) {
+    return this.db.prepare(`
+      SELECT
+        r.key,
+        r.label,
+        r.permissions_json AS permissionsJson,
+        r.is_system_role AS systemRole,
+        r.created_at AS createdAt,
+        r.updated_at AS updatedAt,
+        COUNT(u.id) AS assignedUserCount
+      FROM roles r
+      LEFT JOIN users u ON u.role = r.key
+      WHERE r.key = ?
+      GROUP BY r.key, r.label, r.permissions_json, r.is_system_role, r.created_at, r.updated_at
+    `).get(key);
+  }
+
+  listRoles() {
+    return this.db.prepare(`
+      SELECT
+        r.key,
+        r.label,
+        r.permissions_json AS permissionsJson,
+        r.is_system_role AS systemRole,
+        r.created_at AS createdAt,
+        r.updated_at AS updatedAt,
+        COUNT(u.id) AS assignedUserCount
+      FROM roles r
+      LEFT JOIN users u ON u.role = r.key
+      GROUP BY r.key, r.label, r.permissions_json, r.is_system_role, r.created_at, r.updated_at
+      ORDER BY
+        CASE r.key
+          WHEN 'admin' THEN 0
+          WHEN 'member' THEN 1
+          ELSE 2
+        END ASC,
+        LOWER(r.label) ASC,
+        LOWER(r.key) ASC
+    `).all();
+  }
+
+  createRole(role) {
+    this.db.prepare(`
+      INSERT INTO roles (key, label, permissions_json, is_system_role, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(
+      role.key,
+      role.label,
+      role.permissionsJson,
+      role.systemRole ? 1 : 0,
+      role.createdAt,
+      role.updatedAt,
+    );
+
+    return this.getRoleByKey(role.key);
+  }
+
+  updateRole(key, fields) {
+    const keys = Object.keys(fields);
+    if (keys.length === 0) {
+      return this.getRoleByKey(key);
+    }
+
+    const assignments = keys.map((field) => `${camelToSnake(field)} = ?`).join(', ');
+    const values = keys.map((field) => normalizeSqlValue(fields[field]));
+    values.push(key);
+
+    this.db.prepare(`
+      UPDATE roles
+      SET ${assignments}
+      WHERE key = ?
+    `).run(...values);
+
+    return this.getRoleByKey(key);
+  }
+
+  updateUsersPermissionsByRole(roleKey, permissionsJson, updatedAt) {
+    this.db.prepare(`
+      UPDATE users
+      SET permissions_json = ?, updated_at = ?
+      WHERE role = ?
+    `).run(permissionsJson, updatedAt, roleKey);
+  }
+
+  countUsersByRole(roleKey) {
+    const result = this.db.prepare(`
+      SELECT COUNT(*) AS count
+      FROM users
+      WHERE role = ?
+    `).get(roleKey);
+    return result.count;
+  }
+
+  deleteRole(key) {
+    this.db.prepare(`
+      DELETE FROM roles
+      WHERE key = ?
+    `).run(key);
   }
 
   countTerminalSessionsOwnedByUser(userId) {
@@ -413,10 +643,10 @@ class AppDatabase {
   createTerminalSession(session) {
     this.db.prepare(`
       INSERT INTO terminal_sessions (
-        id, owner_user_id, display_name, status, cwd, shell, runtime_mode, startup_command, platform, tmux_session_name, created_at,
+        id, owner_user_id, display_name, status, cwd, shell, runtime_mode, startup_command, proxy_port, proxy_path, platform, tmux_session_name, created_at,
         last_attached_at, closed_at, exit_reason, active_connection_count
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0)
     `).run(
       session.id,
       session.ownerUserId,
@@ -426,6 +656,8 @@ class AppDatabase {
       session.shell,
       session.runtimeMode || 'workspace',
       session.startupCommand || '',
+      normalizeSqlValue(session.proxyPort),
+      session.proxyPath || '',
       session.platform,
       session.tmuxSessionName,
       session.createdAt,
@@ -443,6 +675,8 @@ class AppDatabase {
         shell,
         runtime_mode AS runtimeMode,
         startup_command AS startupCommand,
+        proxy_port AS proxyPort,
+        proxy_path AS proxyPath,
         platform,
         tmux_session_name AS tmuxSessionName,
         created_at AS createdAt,
@@ -467,6 +701,8 @@ class AppDatabase {
         s.shell,
         s.runtime_mode AS runtimeMode,
         s.startup_command AS startupCommand,
+        s.proxy_port AS proxyPort,
+        s.proxy_path AS proxyPath,
         s.platform,
         s.tmux_session_name AS tmuxSessionName,
         s.created_at AS createdAt,
@@ -492,6 +728,8 @@ class AppDatabase {
         shell,
         runtime_mode AS runtimeMode,
         startup_command AS startupCommand,
+        proxy_port AS proxyPort,
+        proxy_path AS proxyPath,
         platform,
         tmux_session_name AS tmuxSessionName,
         created_at AS createdAt,
@@ -516,6 +754,8 @@ class AppDatabase {
         shell,
         runtime_mode AS runtimeMode,
         startup_command AS startupCommand,
+        proxy_port AS proxyPort,
+        proxy_path AS proxyPath,
         platform,
         tmux_session_name AS tmuxSessionName,
         created_at AS createdAt,
@@ -632,6 +872,85 @@ class AppDatabase {
     `).run(id);
   }
 
+  getTerminalSessionByProxyPath(proxyPath) {
+    return this.db.prepare(`
+      SELECT
+        id,
+        owner_user_id AS ownerUserId,
+        display_name AS displayName,
+        status,
+        cwd,
+        shell,
+        runtime_mode AS runtimeMode,
+        startup_command AS startupCommand,
+        proxy_port AS proxyPort,
+        proxy_path AS proxyPath,
+        platform,
+        tmux_session_name AS tmuxSessionName,
+        created_at AS createdAt,
+        last_attached_at AS lastAttachedAt,
+        closed_at AS closedAt,
+        exit_reason AS exitReason,
+        active_connection_count AS activeConnectionCount
+      FROM terminal_sessions
+      WHERE proxy_path = ?
+      COLLATE NOCASE
+      LIMIT 1
+    `).get(proxyPath);
+  }
+
+  listConfiguredProxySessions() {
+    return this.db.prepare(`
+      SELECT
+        id,
+        owner_user_id AS ownerUserId,
+        display_name AS displayName,
+        status,
+        cwd,
+        shell,
+        runtime_mode AS runtimeMode,
+        startup_command AS startupCommand,
+        proxy_port AS proxyPort,
+        proxy_path AS proxyPath,
+        platform,
+        tmux_session_name AS tmuxSessionName,
+        created_at AS createdAt,
+        last_attached_at AS lastAttachedAt,
+        closed_at AS closedAt,
+        exit_reason AS exitReason,
+        active_connection_count AS activeConnectionCount
+      FROM terminal_sessions
+      WHERE proxy_path IS NOT NULL
+        AND proxy_path != ''
+      ORDER BY created_at DESC
+    `).all();
+  }
+
+  getSystemSettings() {
+    const rows = this.db.prepare(`
+      SELECT key, value, updated_at AS updatedAt
+      FROM system_settings
+      ORDER BY key ASC
+    `).all();
+    return rows.reduce((result, row) => {
+      result[row.key] = {
+        updatedAt: row.updatedAt,
+        value: row.value,
+      };
+      return result;
+    }, {});
+  }
+
+  upsertSystemSetting({ key, value, updatedAt }) {
+    this.db.prepare(`
+      INSERT INTO system_settings (key, value, updated_at)
+      VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET
+        value = excluded.value,
+        updated_at = excluded.updated_at
+    `).run(key, String(value ?? ''), updatedAt);
+  }
+
   createAttachToken(record) {
     this.db.prepare(`
       INSERT INTO attach_tokens (
@@ -719,6 +1038,9 @@ function camelToSnake(value) {
 }
 
 function normalizeSqlValue(value) {
+  if (value === undefined) {
+    return null;
+  }
   if (typeof value === 'boolean') {
     return value ? 1 : 0;
   }
@@ -748,6 +1070,20 @@ function nextUniqueTerminalDisplayName(baseName, reservedNames) {
     candidate = `${original} (${index})`;
   }
   return candidate;
+}
+
+function normalizeRoleKey(value) {
+  return String(value || 'member').trim().toLowerCase();
+}
+
+function legacyRoleLabel(roleKey) {
+  if (roleKey === 'admin') {
+    return '管理员';
+  }
+  if (roleKey === 'member') {
+    return '成员';
+  }
+  return roleKey;
 }
 
 module.exports = {

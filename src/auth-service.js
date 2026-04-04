@@ -1,8 +1,16 @@
-const { createId, createOpaqueToken, hashPassword, hashToken, verifyPassword } = require('./security');
+const {
+  createId,
+  createOpaqueToken,
+  generateStrongPassword,
+  hashPassword,
+  hashToken,
+  verifyPassword,
+} = require('./security');
 const {
   defaultPermissionsForRole,
   normalizePermissions,
   parsePermissionsJson,
+  sanitizeRoleRecord,
   sanitizeUserRecord,
   stringifyPermissions,
 } = require('./permissions');
@@ -140,6 +148,10 @@ class AuthService {
     return this.db.listUsers().map((user) => sanitizeUserRecord(user));
   }
 
+  listRoles() {
+    return this.db.listRoles().map((role) => sanitizeRoleRecord(role));
+  }
+
   createUser({ actorUserId, context, nextPassword, role, username }) {
     const normalizedUsername = String(username || '').trim();
     if (!normalizedUsername) {
@@ -149,15 +161,17 @@ class AuthService {
       throw error;
     }
 
-    validateStrongPassword(nextPassword, 'Password');
-
-    const normalizedRole = normalizeRole(role);
+    const normalizedRole = this.normalizeRole(role);
+    const generatedPassword = nextPassword ? '' : generateStrongPassword();
+    const resolvedPassword = String(nextPassword || generatedPassword);
+    validateStrongPassword(resolvedPassword, 'Password');
     const now = new Date().toISOString();
+    const roleRecord = this.requireRoleRecord(normalizedRole);
 
     try {
       const created = this.db.createUser({
-        passwordHash: hashPassword(nextPassword),
-        permissionsJson: stringifyPermissions(defaultPermissionsForRole(normalizedRole), normalizedRole),
+        passwordHash: hashPassword(resolvedPassword),
+        permissionsJson: roleRecord.permissionsJson || stringifyPermissions(defaultPermissionsForRole(normalizedRole), normalizedRole),
         mustChangePassword: true,
         role: normalizedRole,
         updatedAt: now,
@@ -174,7 +188,10 @@ class AuthService {
         result: 'success',
       });
 
-      return sanitizeUserRecord(created);
+      return {
+        generatedPassword: generatedPassword || null,
+        user: sanitizeUserRecord(created),
+      };
     } catch (error) {
       throw normalizeUserWriteError(error);
     }
@@ -206,11 +223,10 @@ class AuthService {
     }
 
     if (role !== undefined) {
-      nextFields.role = normalizeRole(role);
-      nextFields.permissionsJson = stringifyPermissions(
-        normalizePermissions(parsePermissionsJson(current.permissionsJson, nextFields.role), nextFields.role),
-        nextFields.role,
-      );
+      nextFields.role = this.normalizeRole(role);
+      const nextRole = this.requireRoleRecord(nextFields.role);
+      nextFields.permissionsJson = nextRole.permissionsJson
+        || stringifyPermissions(normalizePermissions(parsePermissionsJson(current.permissionsJson, nextFields.role), nextFields.role), nextFields.role);
     }
 
     if (nextPassword) {
@@ -260,6 +276,111 @@ class AuthService {
     });
 
     return sanitizeUserRecord(updated);
+  }
+
+  createRole({ actorUserId, context, key, label, permissions }) {
+    const normalizedKey = normalizeRoleKey(key);
+    if (normalizedKey === 'admin') {
+      const error = new Error('管理员角色不可新建');
+      error.statusCode = 400;
+      error.code = 'ROLE_IMMUTABLE';
+      throw error;
+    }
+
+    const normalizedLabel = normalizeRoleLabel(label);
+    const now = new Date().toISOString();
+    try {
+      const created = this.db.createRole({
+        createdAt: now,
+        key: normalizedKey,
+        label: normalizedLabel,
+        permissionsJson: stringifyPermissions(permissions, normalizedKey),
+        systemRole: normalizedKey === 'member',
+        updatedAt: now,
+      });
+      this.writeAuditLog({
+        userId: actorUserId,
+        context,
+        eventType: 'auth.role.created',
+        targetType: 'role',
+        targetId: normalizedKey,
+        result: 'success',
+      });
+      return sanitizeRoleRecord(created);
+    } catch (error) {
+      throw normalizeRoleWriteError(error);
+    }
+  }
+
+  updateRole({ actorUserId, context, label, targetRoleKey }) {
+    const current = this.requireRoleRecord(targetRoleKey);
+    assertConfigurableRole(current, { allowMember: true });
+
+    try {
+      const updated = this.db.updateRole(current.key, {
+        label: label === undefined ? current.label : normalizeRoleLabel(label),
+        updatedAt: new Date().toISOString(),
+      });
+      this.writeAuditLog({
+        userId: actorUserId,
+        context,
+        eventType: 'auth.role.updated',
+        targetType: 'role',
+        targetId: current.key,
+        result: 'success',
+      });
+      return sanitizeRoleRecord(updated);
+    } catch (error) {
+      throw normalizeRoleWriteError(error);
+    }
+  }
+
+  updateRolePermissions({ actorUserId, context, permissions, targetRoleKey }) {
+    const current = this.requireRoleRecord(targetRoleKey);
+    assertConfigurableRole(current, { allowMember: true });
+    const updatedAt = new Date().toISOString();
+    const permissionsJson = stringifyPermissions(permissions, current.key);
+
+    try {
+      const updated = this.db.updateRole(current.key, {
+        permissionsJson,
+        updatedAt,
+      });
+      this.db.updateUsersPermissionsByRole(current.key, permissionsJson, updatedAt);
+      this.writeAuditLog({
+        userId: actorUserId,
+        context,
+        eventType: 'auth.role.permissions_updated',
+        targetType: 'role',
+        targetId: current.key,
+        result: 'success',
+      });
+      return sanitizeRoleRecord(updated);
+    } catch (error) {
+      throw normalizeRoleWriteError(error);
+    }
+  }
+
+  deleteRole({ actorUserId, context, targetRoleKey }) {
+    const current = this.requireRoleRecord(targetRoleKey);
+    assertConfigurableRole(current);
+    if (this.db.countUsersByRole(current.key) > 0) {
+      const error = new Error('仍有用户绑定该角色');
+      error.statusCode = 400;
+      error.code = 'ROLE_DELETE_HAS_USERS';
+      throw error;
+    }
+
+    this.db.deleteRole(current.key);
+    this.writeAuditLog({
+      userId: actorUserId,
+      context,
+      eventType: 'auth.role.deleted',
+      targetType: 'role',
+      targetId: current.key,
+      result: 'success',
+    });
+    return { ok: true };
   }
 
   deleteUser({ actorUserId, context, targetUserId }) {
@@ -433,17 +554,44 @@ class AuthService {
       createdAt: new Date().toISOString(),
     });
   }
+
+  requireRoleRecord(roleKey) {
+    const normalizedRole = normalizeRoleKey(roleKey);
+    const roleRecord = this.db.getRoleByKey(normalizedRole);
+    if (!roleRecord) {
+      const error = new Error('Unsupported user role');
+      error.statusCode = 400;
+      error.code = 'USER_ROLE_INVALID';
+      throw error;
+    }
+    return roleRecord;
+  }
+
+  normalizeRole(role) {
+    return this.requireRoleRecord(role).key;
+  }
 }
 
-function normalizeRole(role) {
+function normalizeRoleKey(role) {
   const normalizedRole = String(role || 'member').trim().toLowerCase();
-  if (!['admin', 'member'].includes(normalizedRole)) {
+  if (!/^[a-z][a-z0-9_-]{1,31}$/.test(normalizedRole)) {
     const error = new Error('Unsupported user role');
     error.statusCode = 400;
     error.code = 'USER_ROLE_INVALID';
     throw error;
   }
   return normalizedRole;
+}
+
+function normalizeRoleLabel(label) {
+  const normalizedLabel = String(label || '').trim();
+  if (!normalizedLabel) {
+    const error = new Error('Role label is required');
+    error.statusCode = 400;
+    error.code = 'ROLE_LABEL_REQUIRED';
+    throw error;
+  }
+  return normalizedLabel;
 }
 
 function assertConfigurableUser(user) {
@@ -455,6 +603,24 @@ function assertConfigurableUser(user) {
   error.statusCode = 400;
   error.code = 'ADMIN_IMMUTABLE';
   throw error;
+}
+
+function assertConfigurableRole(role, { allowMember = false } = {}) {
+  if (!role) {
+    return;
+  }
+  if (role.key === 'admin') {
+    const error = new Error('管理员角色不可修改');
+    error.statusCode = 400;
+    error.code = 'ROLE_IMMUTABLE';
+    throw error;
+  }
+  if (!allowMember && role.key === 'member') {
+    const error = new Error('成员角色不可删除');
+    error.statusCode = 400;
+    error.code = 'ROLE_IMMUTABLE';
+    throw error;
+  }
 }
 
 function validateStrongPassword(password, label = 'Password') {
@@ -484,6 +650,23 @@ function normalizeUserWriteError(error) {
   return error;
 }
 
+function normalizeRoleWriteError(error) {
+  const message = String(error?.message || '');
+  if (message.includes('UNIQUE constraint failed: roles.key')) {
+    const conflict = new Error('角色标识已存在');
+    conflict.statusCode = 409;
+    conflict.code = 'ROLE_KEY_CONFLICT';
+    return conflict;
+  }
+  if (message.includes('idx_roles_label_nocase') || message.includes('UNIQUE constraint failed: roles.label')) {
+    const conflict = new Error('角色名称已存在');
+    conflict.statusCode = 409;
+    conflict.code = 'ROLE_LABEL_CONFLICT';
+    return conflict;
+  }
+  return error;
+}
+
 function parseMetadataJson(rawValue) {
   if (!rawValue) {
     return {};
@@ -497,4 +680,5 @@ function parseMetadataJson(rawValue) {
 
 module.exports = {
   AuthService,
+  validateStrongPassword,
 };

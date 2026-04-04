@@ -241,6 +241,9 @@
 - [session_list_user_modal_and_permission_refinement_20260404_112805.md](./achieved_tasks/session_list_user_modal_and_permission_refinement_20260404_112805.md)
 - [skill_delivery_advice_20260404_115742.md](./achieved_tasks/skill_delivery_advice_20260404_115742.md)
 - [file_mode_session_root_alignment_20260404_122013.md](./achieved_tasks/file_mode_session_root_alignment_20260404_122013.md)
+- [workspace_proxy_transfer_and_system_config_refinement_20260404_145136.md](./achieved_tasks/workspace_proxy_transfer_and_system_config_refinement_20260404_145136.md)
+- [workspace_capability_refresh_20260404_161314.md](./achieved_tasks/workspace_capability_refresh_20260404_161314.md)
+- [role_based_access_import_export_and_prd_delivery_20260404_170112.md](./achieved_tasks/role_based_access_import_export_and_prd_delivery_20260404_170112.md)
 
 ### 8.3 当前阶段进度
 
@@ -257,6 +260,9 @@
 - `TASK-022` 已补齐固定开发工具兼容终端环境、会话前置排序、分页用户目录弹窗管理、权限搜索与一键授权，以及 `favicon` 和系统配置导航收口
 - `TASK-023` 已沉淀 `small-project-delivery` 的复盘建议与类似项目开发建议，供后续方法论收口和新项目开局复用
 - `TASK-024` 已修复终端模式切到文件模式时的会话工作目录对齐，文件模式现在会默认回到当前对应会话的工作目录根
+- `TASK-025` 已补齐终端快捷上传下载、顶部 VS Code 打开当前目录、会话级开发代理，以及系统配置中心里的系统配置页与搜索式权限选人入口
+- `TASK-026` 已修复工作台动作区能力刷新与终端快捷命令识别链路；顶部按钮现按当前会话即时刷新，`u` / `d <path>` 不再被终端控制序列污染
+- `TASK-027` 已补齐角色模型、随机强密码新建用户、配置导出导入预览、全屏终端配置和 PRD 发布约定；系统配置现支持角色配置与环境迁移
 - 当前活动任务扩展为 `TASK-008` 到 `TASK-011`，覆盖跨平台验证、现状差距分析、验证矩阵整理和文档收口
 - `TASK-008` 仍阻塞于 Linux / WSL 实机环境缺失，`TASK-009` 到 `TASK-011` 用于先完成分析与交付准备
 

@@ -44,6 +44,10 @@ class TmuxAdapter {
     return output.split('\n').find(Boolean);
   }
 
+  getPaneCurrentPath(target) {
+    return this.runSync(['display-message', '-p', '-t', target, '#{pane_current_path}'], { trim: true });
+  }
+
   capturePane(target, lines = 2000) {
     return this.runSync(['capture-pane', '-p', '-J', '-S', `-${lines}`, '-t', target], { trim: false });
   }

@@ -61,7 +61,6 @@
           </div>
           <div id="sidebar-actions" class="sidebar-actions">
             <button id="new-session-button">新建终端</button>
-            <button id="refresh-sessions-button" class="secondary">刷新</button>
           </div>
           <label class="session-search-shell">
             <input id="session-search-input" type="search" placeholder="搜索终端名称或工作目录">
@@ -81,6 +80,8 @@
               </div>
             </div>
             <div class="workspace-actions">
+              <a id="proxy-url-link" class="status-pill proxy-url-link hidden" href="#" target="_blank" rel="noreferrer noopener">—</a>
+              <button id="open-workspace-editor-button" class="secondary">VS Code 打开</button>
               <button id="terminal-mode-button" type="button" class="secondary mode-button active">终端模式</button>
               <button id="file-mode-button" type="button" class="secondary mode-button">文件模式</button>
               <span id="connection-status" class="status-pill">未连接</span>
@@ -137,7 +138,7 @@
           </div>
         </div>
         <p id="app-dialog-message" class="app-dialog-message"></p>
-        <label id="app-dialog-input-shell" class="hidden">
+        <label id="app-dialog-input-shell" class="hidden" hidden>
           <span id="app-dialog-input-label">输入</span>
           <input id="app-dialog-input" type="text">
         </label>
@@ -161,11 +162,61 @@
           </div>
           <p class="settings-sidebar-copy">统一管理账号、权限矩阵、审计轨迹与本机开发能力。</p>
           <nav class="settings-nav">
-            <button data-settings-tab="overview" type="button" class="secondary settings-tab active">系统总览</button>
-            <button data-settings-tab="profile" type="button" class="secondary settings-tab">我的信息</button>
-            <button data-settings-tab="users" type="button" class="secondary settings-tab">用户配置</button>
-            <button data-settings-tab="permissions" type="button" class="secondary settings-tab">权限配置</button>
-            <button data-settings-tab="audit" type="button" class="secondary settings-tab">审计日志</button>
+            <div class="settings-nav-group">
+              <p class="settings-nav-group-title">Workspace</p>
+              <button data-settings-tab="overview" type="button" class="secondary settings-tab active">
+                <span class="settings-tab-icon">◎</span>
+                <span class="settings-tab-copy">
+                  <strong>系统介绍</strong>
+                  <small>运行概况与能力边界</small>
+                </span>
+              </button>
+              <button data-settings-tab="system" type="button" class="secondary settings-tab">
+                <span class="settings-tab-icon">◌</span>
+                <span class="settings-tab-copy">
+                  <strong>系统配置</strong>
+                  <small>地址、根目录与迁移</small>
+                </span>
+              </button>
+            </div>
+            <div class="settings-nav-group">
+              <p class="settings-nav-group-title">Access</p>
+              <button data-settings-tab="profile" type="button" class="secondary settings-tab">
+                <span class="settings-tab-icon">◍</span>
+                <span class="settings-tab-copy">
+                  <strong>我的信息</strong>
+                  <small>当前账号与密码</small>
+                </span>
+              </button>
+              <button data-settings-tab="users" type="button" class="secondary settings-tab">
+                <span class="settings-tab-icon">◈</span>
+                <span class="settings-tab-copy">
+                  <strong>用户目录</strong>
+                  <small>分页管理用户</small>
+                </span>
+              </button>
+              <button data-settings-tab="roles" type="button" class="secondary settings-tab">
+                <span class="settings-tab-icon">◐</span>
+                <span class="settings-tab-copy">
+                  <strong>角色配置</strong>
+                  <small>按角色定义权限</small>
+                </span>
+              </button>
+              <button data-settings-tab="permissions" type="button" class="secondary settings-tab">
+                <span class="settings-tab-icon">◒</span>
+                <span class="settings-tab-copy">
+                  <strong>权限配置</strong>
+                  <small>终端访问授权</small>
+                </span>
+              </button>
+              <button data-settings-tab="audit" type="button" class="secondary settings-tab">
+                <span class="settings-tab-icon">◓</span>
+                <span class="settings-tab-copy">
+                  <strong>审计日志</strong>
+                  <small>认证与变更轨迹</small>
+                </span>
+              </button>
+            </div>
           </nav>
         </aside>
         <div class="settings-main-panel">
@@ -190,6 +241,78 @@
               </div>
               <div id="settings-overview-runtime" class="settings-overview-grid"></div>
               <div id="settings-overview-capabilities" class="settings-overview-grid"></div>
+            </section>
+            <section id="settings-page-system" class="settings-page hidden">
+              <div class="settings-form">
+                <form id="system-settings-form" class="settings-form">
+                  <div class="settings-block">
+                    <div class="settings-block-header">
+                      <h4>系统配置</h4>
+                      <p class="session-meta">统一配置对外访问地址和系统工作目录根目录。</p>
+                    </div>
+                    <label>
+                      系统对外服务 URL 前缀地址
+                      <input id="system-public-url-prefix" name="publicUrlPrefix" type="url" placeholder="例如 https://dev.example.com">
+                    </label>
+                    <label>
+                      系统工作目录根目录
+                      <input id="system-workdir-root" name="systemWorkdirRoot" type="text" placeholder="/Users/jgdt/Desktop/codes/">
+                    </label>
+                    <p id="system-settings-status" class="session-meta"></p>
+                  </div>
+                  <div class="session-modal-actions">
+                    <button id="system-settings-submit" type="submit">保存系统配置</button>
+                  </div>
+                </form>
+                <div class="settings-block">
+                  <div class="settings-panel-toolbar">
+                    <div>
+                      <span class="brand-kicker">Migration Bundle</span>
+                      <h4>配置导出 / 导入</h4>
+                      <p class="session-meta">导出系统基础配置、角色配置和选定终端。导入时先分析差异，再确认覆盖策略。</p>
+                    </div>
+                    <p id="config-transfer-status" class="settings-inline-status"></p>
+                  </div>
+                  <div class="settings-transfer-grid">
+                    <section class="settings-transfer-column">
+                      <div class="settings-transfer-copy">
+                        <strong>导出配置</strong>
+                        <span>勾选要迁移的终端会话，导出为 JSON 配置文件。</span>
+                      </div>
+                      <div id="config-export-session-list" class="settings-export-session-list"></div>
+                      <div class="session-modal-actions">
+                        <button id="config-export-button" type="button">导出配置 JSON</button>
+                      </div>
+                    </section>
+                    <section class="settings-transfer-column">
+                      <div class="settings-transfer-copy">
+                        <strong>导入配置</strong>
+                        <span>导入后会先比较地址、根目录、角色和终端重名情况，再决定是否应用。</span>
+                      </div>
+                      <div class="settings-transfer-import">
+                        <button id="config-import-pick" type="button" class="secondary">选择配置文件</button>
+                        <input id="config-import-input" type="file" accept=".json,application/json" hidden>
+                      </div>
+                    </section>
+                  </div>
+                </div>
+                <section id="config-import-review" class="settings-block hidden">
+                  <div class="settings-panel-toolbar">
+                    <div>
+                      <span class="brand-kicker">Import Review</span>
+                      <h4>导入确认</h4>
+                      <p class="session-meta">系统配置差异默认保留当前机器值；遇到重名或冲突时可在下方单独选择。</p>
+                    </div>
+                  </div>
+                  <div id="config-import-review-settings" class="import-review-grid"></div>
+                  <div id="config-import-review-roles" class="import-review-grid"></div>
+                  <div id="config-import-review-sessions" class="import-review-grid"></div>
+                  <div class="session-modal-actions">
+                    <button id="config-import-cancel" type="button" class="secondary">取消导入</button>
+                    <button id="config-import-apply" type="button">应用导入</button>
+                  </div>
+                </section>
+              </div>
             </section>
             <section id="settings-page-profile" class="settings-page hidden">
               <form id="profile-form" class="settings-form">
@@ -257,29 +380,40 @@
               </div>
             </section>
 
+            <section id="settings-page-roles" class="settings-page hidden">
+              <div class="settings-block user-directory-card">
+                <div class="settings-panel-toolbar">
+                  <div>
+                    <span class="brand-kicker">Role Directory</span>
+                    <h4>角色配置</h4>
+                    <p class="session-meta">管理员角色固定全量权限；成员角色和自定义角色可按角色统一配置权限。</p>
+                  </div>
+                  <div class="settings-toolbar-actions">
+                    <p id="role-management-status" class="settings-inline-status"></p>
+                    <button id="role-create-button" type="button">新增角色</button>
+                  </div>
+                </div>
+                <div id="role-list" class="settings-role-list"></div>
+              </div>
+            </section>
+
             <section id="settings-page-permissions" class="settings-page hidden">
               <form id="permission-form" class="settings-form">
-                <label class="settings-search-shell settings-search-shell-inline">
+                <div class="settings-search-shell settings-search-shell-inline">
                   <span>搜索用户</span>
-                  <input id="permissions-user-search" type="search" placeholder="搜索用户后选择">
-                </label>
-                <label>
-                  选择用户
-                  <select id="permissions-user-select" name="userIds" multiple size="6"></select>
-                </label>
+                  <div class="user-picker-shell">
+                    <div id="permissions-user-chip-list" class="user-chip-list"></div>
+                    <input id="permissions-user-search" type="search" placeholder="输入用户名后选择">
+                  </div>
+                  <div id="permissions-user-results" class="user-search-results"></div>
+                </div>
                 <p id="permission-management-status" class="session-meta"></p>
                 <div class="settings-block">
                   <div class="settings-block-header">
-                    <h4>全局权限</h4>
-                    <p class="session-meta">对左侧选中的一个或多个非管理员用户批量应用同一套权限模板。</p>
+                    <h4>终端访问授权</h4>
+                    <p class="session-meta">按用户配置该用户能访问哪些终端，以及每个终端的终端/文件明细权限。</p>
                   </div>
                   <div id="permission-grid" class="permission-grid"></div>
-                </div>
-                <div class="settings-block">
-                  <div class="settings-block-header">
-                    <h4>终端访问授权</h4>
-                    <p class="session-meta">按终端配置可访问范围，以及该终端对应的终端/文件明细权限。</p>
-                  </div>
                   <div id="terminal-access-grid" class="terminal-access-grid"></div>
                 </div>
                 <div class="session-modal-actions">
@@ -310,39 +444,64 @@
       </div>
     </dialog>
 
-    <dialog id="session-config-modal" class="session-modal">
+    <dialog id="session-config-modal" class="session-modal session-config-modal">
       <form id="session-config-form" class="session-modal-card" method="dialog">
         <div class="session-modal-header">
-          <h3 id="session-config-title">终端配置</h3>
+          <div>
+            <span class="brand-kicker">Terminal Configuration</span>
+            <h3 id="session-config-title">终端配置</h3>
+          </div>
           <button id="session-config-cancel-top" type="button" class="secondary">关闭</button>
         </div>
-        <label>
-          终端名称
-          <input id="config-display-name" name="displayName" type="text" placeholder="可选">
-        </label>
-        <label>
-          工作目录
-          <input id="config-cwd" name="cwd" type="text" required>
-        </label>
-        <label>
-          启动 Shell
-          <input id="config-shell" name="shell" type="text" required>
-        </label>
-        <input id="config-runtime-mode" name="runtimeMode" type="hidden" value="tooling">
-        <label>
-          启动后执行命令
-          <textarea id="config-startup-command" name="startupCommand" rows="6" placeholder="可留空，支持多行"></textarea>
-        </label>
-        <div class="startup-preset-block">
-          <div class="settings-block-header startup-preset-header">
-            <h4>推荐命令</h4>
-            <p class="session-meta">点击后自动填入多行启动命令，可继续编辑。</p>
-          </div>
-          <div class="startup-preset-list">
-            <button type="button" class="secondary startup-preset-button" data-startup-preset="blank">清空</button>
-            <button type="button" class="secondary startup-preset-button" data-startup-preset="codex-dev">Codex 开发</button>
-          </div>
+        <div class="session-config-grid">
+          <section class="settings-block">
+            <div class="settings-block-header">
+              <h4>基础信息</h4>
+              <p class="session-meta">工作目录超出系统工作目录根时会被拒绝；不存在的目录会自动创建。</p>
+            </div>
+            <label>
+              终端名称
+              <input id="config-display-name" name="displayName" type="text" placeholder="可选">
+            </label>
+            <label>
+              工作目录
+              <input id="config-cwd" name="cwd" type="text" required>
+            </label>
+            <label>
+              启动 Shell
+              <input id="config-shell" name="shell" type="text" required>
+            </label>
+            <input id="config-runtime-mode" name="runtimeMode" type="hidden" value="tooling">
+          </section>
+          <section class="settings-block">
+            <div class="settings-block-header">
+              <h4>服务代理</h4>
+              <p class="session-meta">可选。为当前终端绑定开发服务端口和对外代理路径。</p>
+            </div>
+            <div class="proxy-config-grid">
+              <label>
+                代理端口
+                <input id="config-proxy-port" name="proxyPort" type="number" min="1" max="65535" placeholder="例如 9001">
+              </label>
+              <label>
+                代理路径
+                <input id="config-proxy-path" name="proxyPath" type="text" placeholder="/hello">
+              </label>
+            </div>
+          </section>
         </div>
+        <section class="settings-block session-command-block">
+          <label class="session-command-label">
+            <span class="session-command-label-row">
+              <span>启动后执行命令</span>
+              <span class="inline-tag-list">
+                <button type="button" class="secondary inline-tag-button" data-startup-preset="codex-dev">Codex 开发</button>
+                <button type="button" class="secondary inline-tag-button" data-startup-preset="blank">清空</button>
+              </span>
+            </span>
+            <textarea id="config-startup-command" name="startupCommand" rows="12" placeholder="可留空，支持多行"></textarea>
+          </label>
+        </section>
         <div class="session-modal-actions">
           <button id="session-config-cancel" type="button" class="secondary">取消</button>
           <button id="session-config-submit" type="submit">保存</button>
@@ -368,13 +527,11 @@
         <label>
           角色
           <select id="user-editor-role" name="role">
-            <option value="member">member</option>
-            <option value="admin">admin</option>
           </select>
         </label>
         <label>
           密码
-          <input id="user-editor-password" name="password" type="password" minlength="8" placeholder="新增用户必填，编辑用户留空表示不修改">
+          <input id="user-editor-password" name="password" type="text" minlength="8" placeholder="新增用户默认自动生成复杂随机密码，编辑用户留空表示不修改">
         </label>
         <p id="user-editor-status" class="session-meta"></p>
         <div class="session-modal-actions">
@@ -382,6 +539,43 @@
           <div class="session-action-group">
             <button id="user-editor-cancel" type="button" class="secondary">取消</button>
             <button id="user-editor-submit" type="submit">保存</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="role-editor-modal" class="session-modal">
+      <form id="role-editor-form" class="session-modal-card" method="dialog">
+        <div class="session-modal-header">
+          <div>
+            <span class="brand-kicker">Role Editor</span>
+            <h3 id="role-editor-title">新增角色</h3>
+          </div>
+          <button id="role-editor-cancel-top" type="button" class="secondary">关闭</button>
+        </div>
+        <input id="role-editor-key-current" name="currentKey" type="hidden">
+        <input id="role-editor-mode" name="mode" type="hidden" value="create">
+        <label>
+          角色标识
+          <input id="role-editor-key" name="key" type="text" autocomplete="off" placeholder="例如 developer">
+        </label>
+        <label>
+          角色名称
+          <input id="role-editor-label" name="label" type="text" autocomplete="off" placeholder="例如 开发成员">
+        </label>
+        <div class="settings-block">
+          <div class="settings-block-header">
+            <h4>角色权限</h4>
+            <p class="session-meta">管理员角色固定全量权限；其他角色在这里定义全局权限模板。</p>
+          </div>
+          <div id="role-editor-permission-grid" class="permission-grid"></div>
+        </div>
+        <p id="role-editor-status" class="session-meta"></p>
+        <div class="session-modal-actions">
+          <button id="role-editor-delete" type="button" class="secondary danger">删除角色</button>
+          <div class="session-action-group">
+            <button id="role-editor-cancel" type="button" class="secondary">取消</button>
+            <button id="role-editor-submit" type="submit">保存</button>
           </div>
         </div>
       </form>

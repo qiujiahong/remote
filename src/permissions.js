@@ -89,7 +89,20 @@ const PERMISSION_KEYS = PERMISSION_DEFINITIONS.map((item) => item.key);
 const TERMINAL_ACCESS_DEFINITIONS = PERMISSION_DEFINITIONS
   .filter((item) => ['terminal', 'files'].includes(item.category) && item.key !== 'terminal.create');
 const TERMINAL_ACCESS_KEYS = TERMINAL_ACCESS_DEFINITIONS.map((item) => item.key);
-const ROLE_OPTIONS = ['admin', 'member'];
+const BUILTIN_ROLES = [
+  {
+    immutable: true,
+    key: 'admin',
+    label: '管理员',
+    systemRole: true,
+  },
+  {
+    immutable: false,
+    key: 'member',
+    label: '成员',
+    systemRole: true,
+  },
+];
 
 function defaultPermissionsForRole(role) {
   if (role === 'admin') {
@@ -182,6 +195,21 @@ function stringifyTerminalAccessPermissions(permissions) {
   return JSON.stringify(normalizeTerminalAccessPermissions(permissions));
 }
 
+function sanitizeRoleRecord(role) {
+  const key = String(role?.key || '').trim().toLowerCase();
+  const builtin = BUILTIN_ROLES.find((item) => item.key === key);
+  return {
+    assignedUserCount: Number(role?.assignedUserCount || 0),
+    createdAt: role?.createdAt || '',
+    immutable: Boolean(builtin?.immutable ?? role?.immutable ?? role?.systemRole),
+    key,
+    label: String(role?.label || builtin?.label || key || 'role').trim() || 'role',
+    permissions: parsePermissionsJson(role?.permissionsJson, key || 'member'),
+    systemRole: Boolean(builtin?.systemRole ?? role?.systemRole),
+    updatedAt: role?.updatedAt || '',
+  };
+}
+
 function sanitizeUserRecord(user) {
   return {
     createdAt: user.createdAt,
@@ -212,11 +240,11 @@ function getTerminalAccessCatalog() {
 }
 
 module.exports = {
+  BUILTIN_ROLES,
   TERMINAL_ACCESS_DEFINITIONS,
   TERMINAL_ACCESS_KEYS,
   PERMISSION_DEFINITIONS,
   PERMISSION_KEYS,
-  ROLE_OPTIONS,
   defaultPermissionsForRole,
   defaultTerminalAccessPermissions,
   fullTerminalAccessPermissions,
@@ -227,6 +255,7 @@ module.exports = {
   normalizeTerminalAccessPermissions,
   parsePermissionsJson,
   parseTerminalAccessJson,
+  sanitizeRoleRecord,
   sanitizeUserRecord,
   stringifyPermissions,
   stringifyTerminalAccessPermissions,
