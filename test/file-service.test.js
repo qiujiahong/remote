@@ -10,6 +10,7 @@ function createServiceFixture() {
   const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rda-file-service-'));
   const workspaceRoot = path.join(baseDir, 'workspace');
   fs.mkdirSync(path.join(workspaceRoot, 'subdir'), { recursive: true });
+  fs.mkdirSync(path.join(workspaceRoot, '.rda-session-internal', 'session-1', 'tmp'), { recursive: true });
   fs.writeFileSync(path.join(workspaceRoot, 'hello.txt'), 'hello');
 
   const session = {
@@ -89,4 +90,17 @@ test('workspace root itself cannot be deleted', () => {
   }), {
     code: 'FILE_DELETE_ROOT_FORBIDDEN',
   });
+});
+
+test('workspace internal sandbox directory is hidden from the file browser root view', () => {
+  const fixture = createServiceFixture();
+
+  const result = fixture.fileService.listDirectory({
+    context: {},
+    sessionId: fixture.session.id,
+    targetPath: fixture.workspaceRoot,
+    userId: fixture.session.ownerUserId,
+  });
+
+  assert.equal(result.entries.some((entry) => entry.name === '.rda-session-internal'), false);
 });

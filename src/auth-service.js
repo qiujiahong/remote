@@ -1,4 +1,11 @@
 const { createId, createOpaqueToken, hashPassword, hashToken, verifyPassword } = require('./security');
+const {
+  defaultPermissionsForRole,
+  normalizePermissions,
+  parsePermissionsJson,
+  sanitizeUserRecord,
+  stringifyPermissions,
+} = require('./permissions');
 
 class AuthService {
   constructor({ db, config, logger }) {
@@ -49,7 +56,7 @@ class AuthService {
 
     return {
       sessionToken: token,
-      user: sanitizeUser(user),
+      user: sanitizeUserRecord(user),
     };
   }
 
@@ -130,8 +137,140 @@ class AuthService {
         ipAddress: record.ipAddress,
         userAgent: record.userAgent,
       },
-      user: sanitizeUser(record),
+      user: sanitizeUserRecord(record),
     };
+  }
+
+  listUsers() {
+    return this.db.listUsers().map((user) => sanitizeUserRecord(user));
+  }
+
+  createUser({ actorUserId, context, nextPassword, role, username }) {
+    const normalizedUsername = String(username || '').trim();
+    if (!normalizedUsername) {
+      const error = new Error('Username is required');
+      error.statusCode = 400;
+      error.code = 'USER_USERNAME_REQUIRED';
+      throw error;
+    }
+
+    if (String(nextPassword || '').length < 8) {
+      const error = new Error('Password must be at least 8 characters');
+      error.statusCode = 400;
+      error.code = 'PASSWORD_TOO_SHORT';
+      throw error;
+    }
+
+    const normalizedRole = normalizeRole(role);
+    const now = new Date().toISOString();
+
+    try {
+      const created = this.db.createUser({
+        passwordHash: hashPassword(nextPassword),
+        permissionsJson: stringifyPermissions(defaultPermissionsForRole(normalizedRole), normalizedRole),
+        role: normalizedRole,
+        updatedAt: now,
+        username: normalizedUsername,
+        createdAt: now,
+      });
+
+      this.writeAuditLog({
+        userId: actorUserId,
+        context,
+        eventType: 'auth.user.created',
+        targetType: 'user',
+        targetId: String(created.id),
+        result: 'success',
+      });
+
+      return sanitizeUserRecord(created);
+    } catch (error) {
+      throw normalizeUserWriteError(error);
+    }
+  }
+
+  updateUser({ actorUserId, context, nextPassword, role, targetUserId, username }) {
+    const current = this.db.getUserById(targetUserId);
+    if (!current) {
+      const error = new Error('User not found');
+      error.statusCode = 404;
+      error.code = 'USER_NOT_FOUND';
+      throw error;
+    }
+
+    const nextFields = {
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (username !== undefined) {
+      const normalizedUsername = String(username || '').trim();
+      if (!normalizedUsername) {
+        const error = new Error('Username is required');
+        error.statusCode = 400;
+        error.code = 'USER_USERNAME_REQUIRED';
+        throw error;
+      }
+      nextFields.username = normalizedUsername;
+    }
+
+    if (role !== undefined) {
+      nextFields.role = normalizeRole(role);
+      nextFields.permissionsJson = stringifyPermissions(
+        normalizePermissions(parsePermissionsJson(current.permissionsJson, nextFields.role), nextFields.role),
+        nextFields.role,
+      );
+    }
+
+    if (nextPassword) {
+      if (String(nextPassword).length < 8) {
+        const error = new Error('Password must be at least 8 characters');
+        error.statusCode = 400;
+        error.code = 'PASSWORD_TOO_SHORT';
+        throw error;
+      }
+      nextFields.passwordHash = hashPassword(nextPassword);
+    }
+
+    try {
+      const updated = this.db.updateUser(targetUserId, nextFields);
+      this.writeAuditLog({
+        userId: actorUserId,
+        context,
+        eventType: 'auth.user.updated',
+        targetType: 'user',
+        targetId: String(updated.id),
+        result: 'success',
+      });
+      return sanitizeUserRecord(updated);
+    } catch (error) {
+      throw normalizeUserWriteError(error);
+    }
+  }
+
+  updateUserPermissions({ actorUserId, context, permissions, targetUserId }) {
+    const current = this.db.getUserById(targetUserId);
+    if (!current) {
+      const error = new Error('User not found');
+      error.statusCode = 404;
+      error.code = 'USER_NOT_FOUND';
+      throw error;
+    }
+
+    const updated = this.db.updateUser(targetUserId, {
+      permissionsJson: stringifyPermissions(permissions, current.role),
+      updatedAt: new Date().toISOString(),
+    });
+
+    this.writeAuditLog({
+      userId: actorUserId,
+      context,
+      eventType: 'auth.user.permissions_updated',
+      targetType: 'user',
+      targetId: String(updated.id),
+      result: 'success',
+    });
+
+    return sanitizeUserRecord(updated);
   }
 
   createAttachToken({ userId, terminalSessionId, context }) {
@@ -202,12 +341,26 @@ class AuthService {
   }
 }
 
-function sanitizeUser(user) {
-  return {
-    id: user.id,
-    username: user.username,
-    role: user.role,
-  };
+function normalizeRole(role) {
+  const normalizedRole = String(role || 'member').trim().toLowerCase();
+  if (!['admin', 'member'].includes(normalizedRole)) {
+    const error = new Error('Unsupported user role');
+    error.statusCode = 400;
+    error.code = 'USER_ROLE_INVALID';
+    throw error;
+  }
+  return normalizedRole;
+}
+
+function normalizeUserWriteError(error) {
+  if (String(error?.message || '').includes('UNIQUE constraint failed: users.username')) {
+    const conflict = new Error('Username already exists');
+    conflict.statusCode = 409;
+    conflict.code = 'USER_USERNAME_CONFLICT';
+    return conflict;
+  }
+
+  return error;
 }
 
 module.exports = {

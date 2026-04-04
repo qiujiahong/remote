@@ -27,6 +27,7 @@ class FileService {
     }
 
     const entries = fs.readdirSync(directoryPath, { withFileTypes: true })
+      .filter((entry) => !(samePath(directoryPath, workspaceRoot) && entry.name === '.rda-session-internal'))
       .map((entry) => {
         const entryPath = path.join(directoryPath, entry.name);
         const entryStat = safeStat(entryPath);

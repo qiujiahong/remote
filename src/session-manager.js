@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createId } = require('./security');
+const { cleanupWorkspaceSandbox, prepareWorkspaceSandbox } = require('./workspace-sandbox');
 
 class TerminalSessionManager {
   constructor({ db, tmuxAdapter, authService, config, logger, lifecycleHooks = {} }) {
@@ -70,6 +71,7 @@ class TerminalSessionManager {
         },
       });
     } catch (error) {
+      this.cleanupSessionRuntime(this.db.getTerminalSessionById(id));
       this.db.updateTerminalSessionState(id, {
         status: 'ERROR',
         closedAt: now,
@@ -145,6 +147,7 @@ class TerminalSessionManager {
       });
       return this.db.getTerminalSessionById(session.id);
     } catch (error) {
+      this.cleanupSessionRuntime(this.db.getTerminalSessionById(session.id));
       this.db.updateTerminalSessionState(session.id, {
         status: 'ERROR',
         closedAt: new Date().toISOString(),
@@ -192,6 +195,7 @@ class TerminalSessionManager {
       closedAt: new Date().toISOString(),
       exitReason: 'closed_by_user',
     });
+    this.cleanupSessionRuntime(session);
     this.notifySessionTerminated(this.db.getTerminalSessionById(session.id), 'closed_by_user');
 
     this.authService.writeAuditLog({
@@ -213,6 +217,7 @@ class TerminalSessionManager {
       throw error;
     }
 
+    this.cleanupSessionRuntime(session);
     this.db.deleteTerminalSession(session.id);
     this.authService.writeAuditLog({
       userId,
@@ -357,7 +362,9 @@ class TerminalSessionManager {
         closedAt: new Date().toISOString(),
         exitReason: exitCode === 0 ? 'shell_exited' : `shell_exited_${exitCode}`,
       });
-      this.notifySessionTerminated(this.db.getTerminalSessionById(sessionId), exitCode === 0 ? 'shell_exited' : `shell_exited_${exitCode}`);
+      const updatedSession = this.db.getTerminalSessionById(sessionId);
+      this.cleanupSessionRuntime(updatedSession);
+      this.notifySessionTerminated(updatedSession, exitCode === 0 ? 'shell_exited' : `shell_exited_${exitCode}`);
     }
   }
 
@@ -380,9 +387,18 @@ class TerminalSessionManager {
   }
 
   startTerminalProcess(session) {
+    const sandbox = prepareWorkspaceSandbox({
+      config: this.config,
+      sessionId: session.id,
+      shellPath: session.shell,
+      workspaceRoot: session.cwd,
+    });
+
     this.tmuxAdapter.createSession({
+      command: sandbox?.command || session.shell,
       sessionName: session.tmuxSessionName,
       cwd: session.cwd,
+      environment: sandbox?.environment || {},
       shell: session.shell,
       startupCommand: session.startupCommand,
     });
@@ -403,6 +419,18 @@ class TerminalSessionManager {
         sessionId: session?.id,
       });
     }
+  }
+
+  cleanupSessionRuntime(session) {
+    if (!session) {
+      return;
+    }
+
+    cleanupWorkspaceSandbox({
+      config: this.config,
+      sessionId: session.id,
+      workspaceRoot: session.cwd,
+    });
   }
 }
 

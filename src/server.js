@@ -1,5 +1,6 @@
-const { createServer } = require('node:http');
+const http = require('node:http');
 const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
 const { createConfig } = require('./config');
 const { createLogger } = require('./logger');
@@ -22,6 +23,8 @@ const {
   serveStaticFile,
   setCookie,
 } = require('./http-utils');
+const { getPermissionCatalog, hasPermission } = require('./permissions');
+const { getWorkspaceSandboxStatus } = require('./workspace-sandbox');
 const { createTerminalGateway } = require('./websocket-gateway');
 
 const config = createConfig();
@@ -51,7 +54,7 @@ const codeServerService = new CodeServerService({
 });
 const fileService = new FileService({ authService, config, sessionManager });
 
-const server = createServer(async (req, res) => {
+const server = http.createServer(async (req, res) => {
   const context = getRequestContext(req);
   try {
     const url = new URL(req.url, `http://${req.headers.host || `${config.host}:${config.port}`}`);
@@ -145,12 +148,13 @@ const server = createServer(async (req, res) => {
       }
 
       if (method === 'GET' && url.pathname === '/api/sessions') {
-        const sessions = sessionManager.listSessions(auth.user.id);
+        const sessions = enrichSessions(sessionManager.listSessions(auth.user.id));
         sendJson(res, 200, { sessions });
         return;
       }
 
       if (method === 'GET' && url.pathname === '/api/files') {
+        assertPermission(auth.user, 'files.view', 'File view permission is required');
         const listing = fileService.listDirectory({
           userId: auth.user.id,
           sessionId: url.searchParams.get('sessionId'),
@@ -162,6 +166,7 @@ const server = createServer(async (req, res) => {
       }
 
       if (method === 'POST' && url.pathname === '/api/files/upload') {
+        assertPermission(auth.user, 'files.upload', 'File upload permission is required');
         const content = await readRequestBody(req, 100 * 1024 * 1024);
         const uploadResult = fileService.uploadFile({
           userId: auth.user.id,
@@ -176,6 +181,7 @@ const server = createServer(async (req, res) => {
       }
 
       if (method === 'GET' && url.pathname === '/api/files/download') {
+        assertPermission(auth.user, 'files.download', 'File download permission is required');
         const download = fileService.getDownloadFile({
           userId: auth.user.id,
           sessionId: url.searchParams.get('sessionId'),
@@ -187,6 +193,7 @@ const server = createServer(async (req, res) => {
       }
 
       if (method === 'PATCH' && url.pathname === '/api/files/rename') {
+        assertPermission(auth.user, 'files.rename', 'File rename permission is required');
         const body = await readJsonBody(req);
         const renamed = fileService.renameEntry({
           context,
@@ -200,6 +207,7 @@ const server = createServer(async (req, res) => {
       }
 
       if (method === 'DELETE' && url.pathname === '/api/files') {
+        assertPermission(auth.user, 'files.delete', 'File delete permission is required');
         const deleted = fileService.deleteEntry({
           context,
           sessionId: url.searchParams.get('sessionId'),
@@ -212,10 +220,10 @@ const server = createServer(async (req, res) => {
 
       const editorOpenMatch = url.pathname.match(/^\/api\/editor\/sessions\/([^/]+)\/open$/);
       if (method === 'POST' && editorOpenMatch) {
+        assertPermission(auth.user, 'terminal.editor', 'VS Code permission is required');
         const body = await readJsonBody(req);
         const launch = await codeServerService.openEditorSession({
           context,
-          requestHost: req.headers.host || '',
           sessionId: editorOpenMatch[1],
           targetPath: body.path,
           targetType: body.targetType,
@@ -227,6 +235,7 @@ const server = createServer(async (req, res) => {
 
       const editorCloseMatch = url.pathname.match(/^\/api\/editor\/sessions\/([^/]+)\/close$/);
       if (method === 'POST' && editorCloseMatch) {
+        assertPermission(auth.user, 'terminal.editor', 'VS Code permission is required');
         const closed = codeServerService.closeEditorSession({
           context,
           sessionId: editorCloseMatch[1],
@@ -237,6 +246,7 @@ const server = createServer(async (req, res) => {
       }
 
       if (method === 'POST' && url.pathname === '/api/sessions') {
+        assertPermission(auth.user, 'terminal.create', 'Terminal create permission is required');
         const body = await readJsonBody(req);
         const session = sessionManager.createSession({
           userId: auth.user.id,
@@ -252,6 +262,7 @@ const server = createServer(async (req, res) => {
 
       const attachMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/attach-token$/);
       if (method === 'POST' && attachMatch) {
+        assertPermission(auth.user, 'terminal.connect', 'Terminal connect permission is required');
         const attachToken = sessionManager.createAttachToken({
           userId: auth.user.id,
           sessionId: attachMatch[1],
@@ -263,6 +274,7 @@ const server = createServer(async (req, res) => {
 
       const closeMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/close$/);
       if (method === 'POST' && closeMatch) {
+        assertPermission(auth.user, 'terminal.close', 'Terminal close permission is required');
         sessionManager.closeSession({
           userId: auth.user.id,
           sessionId: closeMatch[1],
@@ -274,6 +286,7 @@ const server = createServer(async (req, res) => {
 
       const restartMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/restart$/);
       if (method === 'POST' && restartMatch) {
+        assertPermission(auth.user, 'terminal.create', 'Terminal create permission is required');
         const session = sessionManager.restartSession({
           userId: auth.user.id,
           sessionId: restartMatch[1],
@@ -285,6 +298,7 @@ const server = createServer(async (req, res) => {
 
       const updateMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/config$/);
       if (method === 'PATCH' && updateMatch) {
+        assertPermission(auth.user, 'terminal.configure', 'Terminal configure permission is required');
         const body = await readJsonBody(req);
         const session = sessionManager.updateSessionConfig({
           userId: auth.user.id,
@@ -301,6 +315,7 @@ const server = createServer(async (req, res) => {
 
       const deleteMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)$/);
       if (method === 'DELETE' && deleteMatch) {
+        assertPermission(auth.user, 'terminal.delete', 'Terminal delete permission is required');
         sessionManager.deleteSession({
           userId: auth.user.id,
           sessionId: deleteMatch[1],
@@ -310,7 +325,69 @@ const server = createServer(async (req, res) => {
         return;
       }
 
+      if (method === 'GET' && url.pathname === '/api/admin/users') {
+        assertAnyPermission(auth.user, ['system.manageUsers', 'system.managePermissions'], 'System configuration permission is required');
+        sendJson(res, 200, { users: authService.listUsers() });
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/api/admin/users') {
+        assertPermission(auth.user, 'system.manageUsers', 'User configuration permission is required');
+        const body = await readJsonBody(req);
+        const user = authService.createUser({
+          actorUserId: auth.user.id,
+          context,
+          nextPassword: body.password,
+          role: body.role,
+          username: body.username,
+        });
+        sendJson(res, 201, { user });
+        return;
+      }
+
+      const adminUserMatch = url.pathname.match(/^\/api\/admin\/users\/(\d+)$/);
+      if (method === 'PATCH' && adminUserMatch) {
+        assertPermission(auth.user, 'system.manageUsers', 'User configuration permission is required');
+        const body = await readJsonBody(req);
+        const user = authService.updateUser({
+          actorUserId: auth.user.id,
+          context,
+          nextPassword: body.password,
+          role: body.role,
+          targetUserId: Number.parseInt(adminUserMatch[1], 10),
+          username: body.username,
+        });
+        sendJson(res, 200, { user });
+        return;
+      }
+
+      const adminPermissionMatch = url.pathname.match(/^\/api\/admin\/users\/(\d+)\/permissions$/);
+      if (method === 'PATCH' && adminPermissionMatch) {
+        assertPermission(auth.user, 'system.managePermissions', 'Permission configuration permission is required');
+        const body = await readJsonBody(req);
+        const user = authService.updateUserPermissions({
+          actorUserId: auth.user.id,
+          context,
+          permissions: body.permissions,
+          targetUserId: Number.parseInt(adminPermissionMatch[1], 10),
+        });
+        sendJson(res, 200, { user });
+        return;
+      }
+
       sendNotFound(res);
+      return;
+    }
+
+    if (url.pathname.startsWith('/ide/')) {
+      const auth = authenticateRequest(req);
+      if (!auth) {
+        sendJson(res, 401, { error: 'UNAUTHORIZED', message: 'Login required' });
+        return;
+      }
+
+      assertPermission(auth.user, 'terminal.editor', 'VS Code permission is required');
+      await proxyEditorRequest(req, res, auth.user, url);
       return;
     }
 
@@ -337,6 +414,30 @@ createTerminalGateway({
   logger,
   server,
   sessionManager,
+});
+
+server.on('upgrade', (req, socket, head) => {
+  const url = safeParseUrl(req.url, req.headers.host || `${config.host}:${config.port}`);
+  if (!url || !url.pathname.startsWith('/ide/')) {
+    if (!req.url || !req.url.startsWith('/ws/terminal')) {
+      socket.destroy();
+    }
+    return;
+  }
+
+  const cookies = parseCookies(req);
+  const auth = authService.authenticateRequest(cookies[config.cookieName]);
+  if (!auth) {
+    sendUpgradeError(socket, 401, 'UNAUTHORIZED', 'Login required');
+    return;
+  }
+
+  try {
+    assertPermission(auth.user, 'terminal.editor', 'VS Code permission is required');
+    proxyEditorUpgrade(req, socket, head, auth.user, url);
+  } catch (error) {
+    sendUpgradeError(socket, error.statusCode || 500, error.code || 'INTERNAL_ERROR', error.message || 'Proxy failed');
+  }
 });
 
 server.listen(config.port, config.host, () => {
@@ -375,8 +476,39 @@ function runtimeStatus() {
     defaultShell: config.defaultShell,
     defaultWorkdir: config.defaultWorkdir,
     maxTerminalSessionsPerUser: config.maxTerminalSessionsPerUser,
+    permissionCatalog: getPermissionCatalog(),
     tmuxAvailable: tmuxAdapter.isAvailable(),
+    workspaceSandbox: getWorkspaceSandboxStatus(config),
   };
+}
+
+function enrichSessions(sessions) {
+  return sessions.map((session) => ({
+    ...session,
+    editorOpen: codeServerService.hasSessionEditor(session.id),
+  }));
+}
+
+function assertPermission(user, permissionKey, message) {
+  if (hasPermission(user, permissionKey)) {
+    return;
+  }
+
+  const error = new Error(message || 'Permission denied');
+  error.statusCode = 403;
+  error.code = 'PERMISSION_DENIED';
+  throw error;
+}
+
+function assertAnyPermission(user, permissionKeys, message) {
+  if (permissionKeys.some((permissionKey) => hasPermission(user, permissionKey))) {
+    return;
+  }
+
+  const error = new Error(message || 'Permission denied');
+  error.statusCode = 403;
+  error.code = 'PERMISSION_DENIED';
+  throw error;
 }
 
 function sendDownloadFile(res, download) {
@@ -391,4 +523,153 @@ function sendDownloadFile(res, download) {
 function buildAttachmentDisposition(fileName) {
   const safeAsciiName = fileName.replaceAll(/["\\]/g, '_');
   return `attachment; filename="${safeAsciiName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`;
+}
+
+async function proxyEditorRequest(req, res, user, url) {
+  const target = codeServerService.getProxyTarget({
+    sessionId: parseEditorProxyPath(url.pathname).sessionId,
+    userId: user.id,
+  });
+  const upstreamPath = buildEditorUpstreamPath(url);
+  const headers = {
+    ...req.headers,
+    host: req.headers.host || `${target.host}:${target.port}`,
+    'x-forwarded-host': req.headers.host || '',
+    'x-forwarded-proto': req.headers['x-forwarded-proto'] || (config.secureCookies ? 'https' : 'http'),
+  };
+
+  const upstream = http.request({
+    headers,
+    host: target.host,
+    method: req.method,
+    path: upstreamPath,
+    port: target.port,
+  }, (upstreamRes) => {
+    const responseHeaders = { ...upstreamRes.headers };
+    rewriteLocationHeader(responseHeaders, target.sessionId);
+    res.writeHead(upstreamRes.statusCode || 502, responseHeaders);
+    upstreamRes.pipe(res);
+  });
+
+  upstream.on('error', (error) => {
+    const proxyError = new Error(`VS Code proxy failed: ${error.message}`);
+    proxyError.statusCode = 502;
+    proxyError.code = 'EDITOR_PROXY_FAILED';
+    if (!res.headersSent) {
+      sendError(res, proxyError);
+    } else {
+      res.destroy(proxyError);
+    }
+  });
+
+  req.pipe(upstream);
+}
+
+function proxyEditorUpgrade(req, socket, head, user, url) {
+  const target = codeServerService.getProxyTarget({
+    sessionId: parseEditorProxyPath(url.pathname).sessionId,
+    userId: user.id,
+  });
+  const upstreamSocket = net.connect(target.port, target.host);
+  const upstreamPath = buildEditorUpstreamPath(url);
+
+  socket.pause();
+  upstreamSocket.once('connect', () => {
+    const headers = buildUpgradeHeaders(req);
+    let requestText = `${req.method || 'GET'} ${upstreamPath} HTTP/${req.httpVersion}\r\n`;
+    for (const [name, value] of headers) {
+      requestText += `${name}: ${value}\r\n`;
+    }
+    requestText += '\r\n';
+
+    upstreamSocket.write(requestText);
+    if (head.length > 0) {
+      upstreamSocket.write(head);
+    }
+
+    upstreamSocket.pipe(socket);
+    socket.pipe(upstreamSocket);
+    socket.resume();
+  });
+
+  upstreamSocket.on('error', (error) => {
+    socket.destroy(error);
+  });
+
+  socket.on('error', () => {
+    upstreamSocket.destroy();
+  });
+}
+
+function buildUpgradeHeaders(req) {
+  const headers = [];
+  for (let index = 0; index < req.rawHeaders.length; index += 2) {
+    const name = req.rawHeaders[index];
+    const value = req.rawHeaders[index + 1];
+    if (!name || name.toLowerCase() === 'host') {
+      continue;
+    }
+    headers.push([name, value]);
+  }
+  headers.push(['Host', req.headers.host || `${config.host}:${config.port}`]);
+  headers.push(['X-Forwarded-Host', req.headers.host || '']);
+  headers.push(['X-Forwarded-Proto', req.headers['x-forwarded-proto'] || (config.secureCookies ? 'https' : 'http')]);
+  return headers;
+}
+
+function parseEditorProxyPath(pathname) {
+  const match = pathname.match(/^\/ide\/([^/]+)(\/.*)?$/);
+  if (!match) {
+    const error = new Error('Invalid VS Code proxy path');
+    error.statusCode = 404;
+    error.code = 'EDITOR_PROXY_NOT_FOUND';
+    throw error;
+  }
+
+  return {
+    sessionId: match[1],
+    upstreamPath: match[2] || '/',
+  };
+}
+
+function buildEditorUpstreamPath(url) {
+  const { upstreamPath } = parseEditorProxyPath(url.pathname);
+  return `${upstreamPath}${url.search || ''}`;
+}
+
+function rewriteLocationHeader(headers, sessionId) {
+  const location = headers.location;
+  if (!location) {
+    return;
+  }
+
+  if (location.startsWith('http://') || location.startsWith('https://')) {
+    const parsed = new URL(location);
+    headers.location = `/ide/${sessionId}${parsed.pathname}${parsed.search}${parsed.hash}`;
+    return;
+  }
+
+  if (location.startsWith('/')) {
+    headers.location = `/ide/${sessionId}${location}`;
+  }
+}
+
+function safeParseUrl(rawUrl, host) {
+  try {
+    return new URL(rawUrl, `http://${host}`);
+  } catch (error) {
+    return null;
+  }
+}
+
+function sendUpgradeError(socket, statusCode, code, message) {
+  const body = JSON.stringify({ error: code, message });
+  socket.write(
+    `HTTP/1.1 ${statusCode} Error\r\n` +
+    'Connection: close\r\n' +
+    'Content-Type: application/json; charset=utf-8\r\n' +
+    `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n` +
+    body,
+  );
+  socket.destroy();
 }

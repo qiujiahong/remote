@@ -293,6 +293,9 @@
 | `TASK-011` | 交付文档收口与操作指引整理 | 进行中 | README、主文档索引、交接文档 | [documentation_handoff_cleanup_20260403_231027.md](./tasks/documentation_handoff_cleanup_20260403_231027.md) |
 | `TASK-012` | 工作台文件模式与交互优化实现 | 已归档 | Web App, File API, Auth Dialog | [workspace_file_mode_and_ui_refinements_20260404_001316.md](./achieved_tasks/workspace_file_mode_and_ui_refinements_20260404_001316.md) |
 | `TASK-013` | 工作台 Finder 文件视图与编辑器侧车增强 | 已归档 | Web App, File API, code-server Sidecar | [workspace_file_mode_and_editor_sidecar_20260404_061918.md](./achieved_tasks/workspace_file_mode_and_editor_sidecar_20260404_061918.md) |
+| `TASK-014` | code-server 接通与工作目录交互收口 | 已归档 | code-server Sidecar, Web App, File API | [workspace_code_server_and_workdir_refinement_20260404_064352.md](./achieved_tasks/workspace_code_server_and_workdir_refinement_20260404_064352.md) |
+| `TASK-015` | 同端口编辑器代理、工作目录沙箱与系统配置收口 | 已归档 | code-server Proxy, Workspace Sandbox, System Settings | [editor_proxy_workspace_sandbox_and_system_config_20260404_070338.md](./achieved_tasks/editor_proxy_workspace_sandbox_and_system_config_20260404_070338.md) |
+| `TASK-016` | 工作台视觉收口与 shell 工作目录边界修复 | 已归档 | Web App, Workspace Sandbox | [workspace_visual_refresh_and_shell_boundary_20260404_075135.md](./achieved_tasks/workspace_visual_refresh_and_shell_boundary_20260404_075135.md) |
 
 ## 13. 当前阶段范围
 
@@ -312,7 +315,10 @@
 - macOS 本地 MVP 主链路已打通
 - 登录、建会话、WebSocket attach、detach、手动 close 已完成验证
 - 工作台文件模式、右键文件操作、目录安全边界和多行启动命令已补齐
-- `code-server` 侧车已完成接口与生命周期集成，当前宿主机仍缺少 `code-server` 二进制
+- 当前 macOS 宿主机已安装并接通 `code-server`，编辑器侧车通过同端口代理复用工作台登录态，无需二次密码
+- 当前实现已补齐系统配置、多用户与权限配置，以及工作目录沙箱
+- 当前工作台已收口为“终端主舞台 + 独立文件模式 + 全屏系统配置中心”，并补齐品牌标识与系统介绍页
+- 当前 macOS 实现已修复 `cd ..` 越过工作目录根后导致真实 cwd 失效的问题
 - 当前工作阶段已从核心实现切换为分析、验证与交付收口
 - Linux / WSL 的实机部署验证仍待完成，验证矩阵和文档收口作为并行工作推进
 

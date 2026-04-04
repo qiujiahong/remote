@@ -1,0 +1,170 @@
+const PERMISSION_DEFINITIONS = [
+  {
+    category: 'terminal',
+    description: '允许创建新的终端会话',
+    key: 'terminal.create',
+    label: '创建终端',
+  },
+  {
+    category: 'terminal',
+    description: '允许打开、附着和重新连接终端会话',
+    key: 'terminal.connect',
+    label: '连接终端',
+  },
+  {
+    category: 'terminal',
+    description: '允许修改终端名称、工作目录和启动命令',
+    key: 'terminal.configure',
+    label: '配置终端',
+  },
+  {
+    category: 'terminal',
+    description: '允许主动结束终端会话',
+    key: 'terminal.close',
+    label: '结束终端',
+  },
+  {
+    category: 'terminal',
+    description: '允许删除已结束的终端会话记录',
+    key: 'terminal.delete',
+    label: '删除终端',
+  },
+  {
+    category: 'terminal',
+    description: '允许打开和关闭 VS Code 编辑器侧车',
+    key: 'terminal.editor',
+    label: 'VS Code',
+  },
+  {
+    category: 'files',
+    description: '允许查看绑定终端的文件列表',
+    key: 'files.view',
+    label: '查看文件',
+  },
+  {
+    category: 'files',
+    description: '允许向工作目录上传文件',
+    key: 'files.upload',
+    label: '上传文件',
+  },
+  {
+    category: 'files',
+    description: '允许下载工作目录中的文件',
+    key: 'files.download',
+    label: '下载文件',
+  },
+  {
+    category: 'files',
+    description: '允许重命名工作目录中的文件和文件夹',
+    key: 'files.rename',
+    label: '重命名文件',
+  },
+  {
+    category: 'files',
+    description: '允许删除工作目录中的文件和文件夹',
+    key: 'files.delete',
+    label: '删除文件',
+  },
+  {
+    category: 'system',
+    description: '允许新增和编辑用户基础信息',
+    key: 'system.manageUsers',
+    label: '用户配置',
+  },
+  {
+    category: 'system',
+    description: '允许编辑用户权限',
+    key: 'system.managePermissions',
+    label: '权限配置',
+  },
+];
+
+const PERMISSION_KEYS = PERMISSION_DEFINITIONS.map((item) => item.key);
+const ROLE_OPTIONS = ['admin', 'member'];
+
+function defaultPermissionsForRole(role) {
+  if (role === 'admin') {
+    return Object.fromEntries(PERMISSION_KEYS.map((key) => [key, true]));
+  }
+
+  return {
+    'files.delete': false,
+    'files.download': true,
+    'files.rename': true,
+    'files.upload': true,
+    'files.view': true,
+    'system.managePermissions': false,
+    'system.manageUsers': false,
+    'terminal.close': true,
+    'terminal.configure': true,
+    'terminal.connect': true,
+    'terminal.create': true,
+    'terminal.delete': true,
+    'terminal.editor': true,
+  };
+}
+
+function normalizePermissions(input, role = 'member') {
+  const defaults = defaultPermissionsForRole(role);
+  const source = (input && typeof input === 'object') ? input : {};
+  const normalized = {};
+
+  for (const key of PERMISSION_KEYS) {
+    normalized[key] = source[key] === undefined ? Boolean(defaults[key]) : Boolean(source[key]);
+  }
+
+  return normalized;
+}
+
+function parsePermissionsJson(rawValue, role = 'member') {
+  if (!rawValue) {
+    return defaultPermissionsForRole(role);
+  }
+
+  try {
+    return normalizePermissions(JSON.parse(rawValue), role);
+  } catch (error) {
+    return defaultPermissionsForRole(role);
+  }
+}
+
+function stringifyPermissions(permissions, role = 'member') {
+  return JSON.stringify(normalizePermissions(permissions, role));
+}
+
+function sanitizeUserRecord(user) {
+  return {
+    createdAt: user.createdAt,
+    id: user.id,
+    permissions: parsePermissionsJson(user.permissionsJson, user.role),
+    role: user.role,
+    updatedAt: user.updatedAt,
+    username: user.username,
+  };
+}
+
+function hasPermission(user, permissionKey) {
+  if (!permissionKey) {
+    return true;
+  }
+
+  const permissions = normalizePermissions(user?.permissions, user?.role || 'member');
+  return Boolean(permissions[permissionKey]);
+}
+
+function getPermissionCatalog() {
+  return PERMISSION_DEFINITIONS.map((definition) => ({ ...definition }));
+}
+
+module.exports = {
+  PERMISSION_DEFINITIONS,
+  PERMISSION_KEYS,
+  ROLE_OPTIONS,
+  defaultPermissionsForRole,
+  getPermissionCatalog,
+  hasPermission,
+  normalizePermissions,
+  parsePermissionsJson,
+  sanitizeUserRecord,
+  stringifyPermissions,
+};

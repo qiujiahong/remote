@@ -43,6 +43,8 @@ function createConfig() {
     codeServerBindHost: process.env.RDA_CODE_SERVER_BIND_HOST || '127.0.0.1',
     codeServerBasePort: readNumber(process.env.RDA_CODE_SERVER_BASE_PORT, 13337),
     codeServerPublicHost: process.env.RDA_CODE_SERVER_PUBLIC_HOST || '',
+    workspaceSandboxBinary: resolveCommandPath(process.env.RDA_WORKSPACE_SANDBOX_BINARY || 'sandbox-exec'),
+    workspaceSandboxEnabled: readBoolean(process.env.RDA_WORKSPACE_SANDBOX_ENABLED, process.platform === 'darwin'),
     adminUsername: process.env.RDA_ADMIN_USERNAME || 'admin',
     adminPassword: process.env.RDA_ADMIN_PASSWORD || 'changeme123!',
     secureCookies: readBoolean(process.env.RDA_SECURE_COOKIES, isProduction),

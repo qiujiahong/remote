@@ -13,8 +13,13 @@ class TmuxAdapter {
     return result.status === 0;
   }
 
-  createSession({ sessionName, cwd, shell, startupCommand }) {
-    this.runSync(['new-session', '-d', '-s', sessionName, '-c', cwd, shell]);
+  createSession({ sessionName, cwd, shell, startupCommand, environment = {}, command }) {
+    const args = ['new-session', '-d', '-s', sessionName, '-c', cwd];
+    for (const [key, value] of Object.entries(environment)) {
+      args.push('-e', `${key}=${String(value)}`);
+    }
+    args.push(command || shell);
+    this.runSync(args);
     if (startupCommand) {
       const paneId = this.getPrimaryPaneId(sessionName);
       this.sendTextBlockToPane(paneId, startupCommand);

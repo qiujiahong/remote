@@ -2,7 +2,6 @@ const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
-const { createOpaqueToken } = require('./security');
 const { resolveWorkspacePath, resolveWorkspaceRoot } = require('./workspace-paths');
 
 class CodeServerService {
@@ -26,6 +25,7 @@ class CodeServerService {
       available: true,
       bindHost: this.config.codeServerBindHost,
       publicHost: this.config.codeServerPublicHost || null,
+      proxyPathPrefix: '/ide',
     };
   }
 
@@ -34,7 +34,7 @@ class CodeServerService {
     return result.status === 0;
   }
 
-  async openEditorSession({ userId, sessionId, targetPath, targetType, requestHost, context }) {
+  async openEditorSession({ userId, sessionId, targetPath, targetType, context }) {
     if (!this.isAvailable()) {
       const error = new Error('code-server is not installed on this host');
       error.statusCode = 503;
@@ -75,13 +75,9 @@ class CodeServerService {
 
     return {
       available: true,
-      password: record.password,
       reused,
       url: buildEditorUrl({
-        config: this.config,
-        fileName: normalizedTargetPath,
-        port: record.port,
-        requestHost,
+        sessionId,
       }),
     };
   }
@@ -132,7 +128,6 @@ class CodeServerService {
 
   async startSessionEditor(sessionId, targetPath, targetType) {
     const port = await findAvailablePort(this.config.codeServerBasePort);
-    const password = createOpaqueToken().slice(0, 20);
     const runtimeDir = path.join(this.config.runtimeDir, 'code-server', sessionId);
     fs.mkdirSync(runtimeDir, { recursive: true });
 
@@ -140,9 +135,11 @@ class CodeServerService {
       '--bind-addr',
       `${this.config.codeServerBindHost}:${port}`,
       '--auth',
-      'password',
+      'none',
       '--disable-telemetry',
       '--disable-update-check',
+      '--abs-proxy-base-path',
+      `/ide/${sessionId}`,
       '--user-data-dir',
       path.join(runtimeDir, 'user-data'),
       '--extensions-dir',
@@ -153,10 +150,7 @@ class CodeServerService {
     const child = spawn(this.config.codeServerBinary, args, {
       cwd: runtimeDir,
       detached: false,
-      env: {
-        ...process.env,
-        PASSWORD: password,
-      },
+      env: buildCodeServerEnv(),
       stdio: ['ignore', 'ignore', 'pipe'],
     });
 
@@ -168,7 +162,6 @@ class CodeServerService {
     });
 
     const record = {
-      password,
       port,
       process: child,
       runtimeDir,
@@ -226,6 +219,27 @@ class CodeServerService {
     return reconciled;
   }
 
+  hasSessionEditor(sessionId) {
+    return this.sessions.has(sessionId);
+  }
+
+  getProxyTarget({ userId, sessionId }) {
+    this.assertLiveSession(userId, sessionId);
+    const record = this.sessions.get(sessionId);
+    if (!record) {
+      const error = new Error('VS Code session is not running');
+      error.statusCode = 404;
+      error.code = 'EDITOR_SESSION_NOT_FOUND';
+      throw error;
+    }
+
+    return {
+      host: this.config.codeServerBindHost,
+      port: record.port,
+      sessionId,
+    };
+  }
+
   resolveTargetPath({ session, targetPath, targetType }) {
     const workspaceRoot = resolveWorkspaceRoot(session.cwd || this.config.defaultWorkdir);
     const resolvedTargetPath = resolveWorkspacePath(targetPath || workspaceRoot, workspaceRoot);
@@ -249,19 +263,23 @@ class CodeServerService {
   }
 }
 
-function buildEditorUrl({ config, requestHost, port }) {
-  const configuredHost = String(config.codeServerPublicHost || '').trim();
-  if (configuredHost.startsWith('http://') || configuredHost.startsWith('https://')) {
-    const url = new URL(configuredHost);
-    url.port = String(port);
-    url.pathname = '/';
-    url.search = '';
-    url.hash = '';
-    return url.toString();
+function buildEditorUrl({ sessionId }) {
+  return `/ide/${sessionId}/`;
+}
+
+function buildCodeServerEnv() {
+  const env = {
+    ...process.env,
+  };
+
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('VSCODE_')) {
+      delete env[key];
+    }
   }
 
-  const host = configuredHost || (requestHost ? requestHost.split(':')[0] : '127.0.0.1');
-  return `http://${host}:${port}/`;
+  delete env.ELECTRON_RUN_AS_NODE;
+  return env;
 }
 
 function readStat(targetPath) {

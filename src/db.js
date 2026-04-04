@@ -2,6 +2,7 @@ const { DatabaseSync } = require('node:sqlite');
 const fs = require('node:fs');
 const path = require('node:path');
 const { hashPassword } = require('./security');
+const { stringifyPermissions } = require('./permissions');
 
 class AppDatabase {
   constructor(config, logger) {
@@ -21,6 +22,7 @@ class AppDatabase {
         username TEXT NOT NULL UNIQUE,
         password_hash TEXT NOT NULL,
         role TEXT NOT NULL DEFAULT 'admin',
+        permissions_json TEXT NOT NULL DEFAULT '{}',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -83,6 +85,7 @@ class AppDatabase {
       );
     `);
 
+    this.ensureUserColumns();
     this.ensureTerminalSessionColumns();
 
     this.ensureAdminUser();
@@ -99,6 +102,17 @@ class AppDatabase {
     }
   }
 
+  ensureUserColumns() {
+    const columns = this.db.prepare(`PRAGMA table_info(users)`).all();
+    const names = new Set(columns.map((column) => column.name));
+    if (!names.has('permissions_json')) {
+      this.db.exec(`
+        ALTER TABLE users
+        ADD COLUMN permissions_json TEXT NOT NULL DEFAULT '{}'
+      `);
+    }
+  }
+
   ensureAdminUser() {
     const existing = this.getUserByUsername(this.config.adminUsername);
     if (existing) {
@@ -108,9 +122,15 @@ class AppDatabase {
     const now = new Date().toISOString();
     const passwordHash = hashPassword(this.config.adminPassword);
     this.db.prepare(`
-      INSERT INTO users (username, password_hash, role, created_at, updated_at)
-      VALUES (?, ?, 'admin', ?, ?)
-    `).run(this.config.adminUsername, passwordHash, now, now);
+      INSERT INTO users (username, password_hash, role, permissions_json, created_at, updated_at)
+      VALUES (?, ?, 'admin', ?, ?, ?)
+    `).run(
+      this.config.adminUsername,
+      passwordHash,
+      stringifyPermissions({}, 'admin'),
+      now,
+      now,
+    );
 
     this.logger.warn('Created bootstrap admin user', {
       username: this.config.adminUsername,
@@ -122,7 +142,14 @@ class AppDatabase {
 
   getUserByUsername(username) {
     return this.db.prepare(`
-      SELECT id, username, password_hash AS passwordHash, role, created_at AS createdAt, updated_at AS updatedAt
+      SELECT
+        id,
+        username,
+        password_hash AS passwordHash,
+        role,
+        permissions_json AS permissionsJson,
+        created_at AS createdAt,
+        updated_at AS updatedAt
       FROM users
       WHERE username = ?
     `).get(username);
@@ -130,10 +157,32 @@ class AppDatabase {
 
   getUserById(id) {
     return this.db.prepare(`
-      SELECT id, username, password_hash AS passwordHash, role, created_at AS createdAt, updated_at AS updatedAt
+      SELECT
+        id,
+        username,
+        password_hash AS passwordHash,
+        role,
+        permissions_json AS permissionsJson,
+        created_at AS createdAt,
+        updated_at AS updatedAt
       FROM users
       WHERE id = ?
     `).get(id);
+  }
+
+  listUsers() {
+    return this.db.prepare(`
+      SELECT
+        id,
+        username,
+        password_hash AS passwordHash,
+        role,
+        permissions_json AS permissionsJson,
+        created_at AS createdAt,
+        updated_at AS updatedAt
+      FROM users
+      ORDER BY id ASC
+    `).all();
   }
 
   updateUserPassword(id, passwordHash, updatedAt) {
@@ -142,6 +191,41 @@ class AppDatabase {
       SET password_hash = ?, updated_at = ?
       WHERE id = ?
     `).run(passwordHash, updatedAt, id);
+  }
+
+  createUser(user) {
+    const result = this.db.prepare(`
+      INSERT INTO users (username, password_hash, role, permissions_json, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(
+      user.username,
+      user.passwordHash,
+      user.role,
+      user.permissionsJson,
+      user.createdAt,
+      user.updatedAt,
+    );
+
+    return this.getUserById(result.lastInsertRowid);
+  }
+
+  updateUser(id, fields) {
+    const keys = Object.keys(fields);
+    if (keys.length === 0) {
+      return this.getUserById(id);
+    }
+
+    const assignments = keys.map((key) => `${camelToSnake(key)} = ?`).join(', ');
+    const values = keys.map((key) => fields[key]);
+    values.push(id);
+
+    this.db.prepare(`
+      UPDATE users
+      SET ${assignments}
+      WHERE id = ?
+    `).run(...values);
+
+    return this.getUserById(id);
   }
 
   createAuthSession(session) {
@@ -177,7 +261,8 @@ class AppDatabase {
         u.id AS id,
         u.username AS username,
         u.password_hash AS passwordHash,
-        u.role AS role
+        u.role AS role,
+        u.permissions_json AS permissionsJson
       FROM auth_sessions s
       JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = ?

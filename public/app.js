@@ -11,12 +11,11 @@
     editorWindows: new Map(),
     fileBrowser: {
       currentPath: '',
-      dockOpen: false,
       entries: [],
       loading: false,
       parentPath: null,
       rootPath: '',
-      selectedPath: '',
+      selectedEntryKey: '',
       sessionId: null,
       statusMessage: '',
       uploadBusy: false,
@@ -24,13 +23,22 @@
     me: null,
     runtime: null,
     sessions: [],
+    settings: {
+      activeTab: 'overview',
+      loadingUsers: false,
+      permissionStatusMessage: '',
+      selectedUserId: '',
+      userEditStatusMessage: '',
+      userStatusMessage: '',
+      users: [],
+      usersLoaded: false,
+    },
     sidebarCollapsed: false,
     tabs: new Map(),
     workspaceMode: 'terminal',
   };
 
   const elements = {
-    changePasswordButton: document.querySelector('#change-password-button'),
     configCwd: document.querySelector('#config-cwd'),
     configDisplayName: document.querySelector('#config-display-name'),
     configShell: document.querySelector('#config-shell'),
@@ -39,29 +47,24 @@
     contextMenu: document.querySelector('#context-menu'),
     fileBrowserPanel: document.querySelector('#file-browser-panel'),
     fileBrowserStatus: document.querySelector('#file-browser-status'),
-    fileDockToggle: document.querySelector('#file-dock-toggle'),
     fileList: document.querySelector('#file-list'),
     fileModeButton: document.querySelector('#file-mode-button'),
-    filePanelClose: document.querySelector('#file-panel-close'),
-    filePathForm: document.querySelector('#file-path-form'),
-    filePathInput: document.querySelector('#file-path-input'),
-    fileRefreshButton: document.querySelector('#file-refresh-button'),
-    fileUpButton: document.querySelector('#file-up-button'),
-    fileUploadButton: document.querySelector('#file-upload-button'),
     fileUploadInput: document.querySelector('#file-upload-input'),
     loginError: document.querySelector('#login-error'),
     loginForm: document.querySelector('#login-form'),
     loginView: document.querySelector('#login-view'),
     logoutButton: document.querySelector('#logout-button'),
     newSessionButton: document.querySelector('#new-session-button'),
-    passwordCancel: document.querySelector('#password-cancel'),
-    passwordCancelTop: document.querySelector('#password-cancel-top'),
     passwordConfirm: document.querySelector('#password-confirm'),
     passwordCurrent: document.querySelector('#password-current'),
     passwordError: document.querySelector('#password-error'),
     passwordForm: document.querySelector('#password-form'),
-    passwordModal: document.querySelector('#password-modal'),
     passwordNext: document.querySelector('#password-next'),
+    permissionForm: document.querySelector('#permission-form'),
+    permissionGrid: document.querySelector('#permission-grid'),
+    permissionManagementStatus: document.querySelector('#permission-management-status'),
+    permissionSave: document.querySelector('#permission-save'),
+    permissionsUserSelect: document.querySelector('#permissions-user-select'),
     refreshSessionsButton: document.querySelector('#refresh-sessions-button'),
     runtimeStatus: document.querySelector('#runtime-status'),
     sessionConfigCancel: document.querySelector('#session-config-cancel'),
@@ -72,9 +75,38 @@
     sessionList: document.querySelector('#session-list'),
     sidebar: document.querySelector('#sidebar'),
     sidebarToggleButton: document.querySelector('#sidebar-toggle-button'),
+    settingsClose: document.querySelector('#settings-close'),
+    settingsCloseTop: document.querySelector('#settings-close-top'),
+    settingsModal: document.querySelector('#settings-modal'),
+    settingsOverviewCapabilities: document.querySelector('#settings-overview-capabilities'),
+    settingsOverviewRuntime: document.querySelector('#settings-overview-runtime'),
+    settingsPages: {
+      overview: document.querySelector('#settings-page-overview'),
+      password: document.querySelector('#settings-page-password'),
+      permissions: document.querySelector('#settings-page-permissions'),
+      users: document.querySelector('#settings-page-users'),
+    },
+    settingsTabs: [...document.querySelectorAll('[data-settings-tab]')],
+    systemSettingsButton: document.querySelector('#system-settings-button'),
     tabBar: document.querySelector('#tab-bar'),
+    terminalStage: document.querySelector('#terminal-stage'),
     terminalHost: document.querySelector('#terminal-host'),
     terminalModeButton: document.querySelector('#terminal-mode-button'),
+    userCreateForm: document.querySelector('#user-create-form'),
+    userCreatePassword: document.querySelector('#user-create-password'),
+    userCreateRole: document.querySelector('#user-create-role'),
+    userCreateSubmit: document.querySelector('#user-create-submit'),
+    userCreateUsername: document.querySelector('#user-create-username'),
+    userEditForm: document.querySelector('#user-edit-form'),
+    userEditId: document.querySelector('#user-edit-id'),
+    userEditPassword: document.querySelector('#user-edit-password'),
+    userEditRole: document.querySelector('#user-edit-role'),
+    userEditSubmit: document.querySelector('#user-edit-submit'),
+    userEditStatus: document.querySelector('#user-edit-status'),
+    userEditUsername: document.querySelector('#user-edit-username'),
+    userList: document.querySelector('#user-list'),
+    userManagementStatus: document.querySelector('#user-management-status'),
+    workspaceFileStage: document.querySelector('#file-mode-shell'),
     workspaceContent: document.querySelector('#workspace-content'),
     workspaceView: document.querySelector('#workspace-view'),
   };
@@ -83,43 +115,42 @@
   const { FitAddon } = window.FitAddon;
 
   elements.loginForm.addEventListener('submit', handleLogin);
-  elements.changePasswordButton.addEventListener('click', openPasswordModal);
   elements.logoutButton.addEventListener('click', handleLogout);
   elements.newSessionButton.addEventListener('click', handleCreateSession);
+  elements.permissionForm.addEventListener('submit', (event) => {
+    submitPermissionForm(event).catch((error) => {
+      state.settings.permissionStatusMessage = error.message;
+      renderSettingsModal();
+    });
+  });
   elements.refreshSessionsButton.addEventListener('click', loadSessions);
+  elements.settingsClose.addEventListener('click', closeSettingsModal);
+  elements.settingsCloseTop.addEventListener('click', closeSettingsModal);
+  elements.settingsModal.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    closeSettingsModal();
+  });
+  for (const button of elements.settingsTabs) {
+    button.addEventListener('click', () => {
+      switchSettingsTab(button.dataset.settingsTab).catch((error) => window.alert(error.message));
+    });
+  }
+  elements.systemSettingsButton.addEventListener('click', () => {
+    openSettingsModal().catch((error) => window.alert(error.message));
+  });
   elements.terminalModeButton.addEventListener('click', () => setWorkspaceMode('terminal'));
   elements.fileModeButton.addEventListener('click', () => {
     openFileMode().catch((error) => window.alert(error.message));
   });
-  elements.fileDockToggle.addEventListener('click', () => {
-    toggleFileDock().catch((error) => window.alert(error.message));
-  });
-  elements.filePanelClose.addEventListener('click', () => {
-    closeFilePanel();
-  });
-  elements.filePathForm.addEventListener('submit', handleFilePathSubmit);
-  elements.fileRefreshButton.addEventListener('click', () => {
-    refreshFileBrowser().catch((error) => window.alert(error.message));
-  });
-  elements.fileUpButton.addEventListener('click', () => {
-    navigateToParentDirectory().catch((error) => window.alert(error.message));
-  });
-  elements.fileUploadButton.addEventListener('click', triggerFileUpload);
   elements.fileUploadInput.addEventListener('change', (event) => {
     handleFileUploadSelected(event).catch((error) => window.alert(error.message));
   });
   elements.fileList.addEventListener('contextmenu', handleFileListContextMenu);
   elements.fileBrowserPanel.addEventListener('contextmenu', handleFilePanelContextMenu);
-  elements.passwordCancel.addEventListener('click', closePasswordModal);
-  elements.passwordCancelTop.addEventListener('click', closePasswordModal);
   elements.passwordForm.addEventListener('submit', (event) => {
     submitPasswordForm(event).catch((error) => {
       elements.passwordError.textContent = error.message;
     });
-  });
-  elements.passwordModal.addEventListener('cancel', (event) => {
-    event.preventDefault();
-    closePasswordModal();
   });
   elements.sessionConfigCancel.addEventListener('click', closeSessionConfigModal);
   elements.sessionConfigCancelTop.addEventListener('click', closeSessionConfigModal);
@@ -129,6 +160,18 @@
     closeSessionConfigModal();
   });
   elements.sidebarToggleButton.addEventListener('click', toggleSidebar);
+  elements.userCreateForm.addEventListener('submit', (event) => {
+    submitUserCreateForm(event).catch((error) => {
+      state.settings.userStatusMessage = error.message;
+      renderSettingsModal();
+    });
+  });
+  elements.userEditForm.addEventListener('submit', (event) => {
+    submitUserEditForm(event).catch((error) => {
+      state.settings.userEditStatusMessage = error.message;
+      renderSettingsModal();
+    });
+  });
   document.addEventListener('click', handleDocumentClick);
   window.addEventListener('keydown', handleWindowKeydown);
   window.addEventListener('resize', () => {
@@ -149,6 +192,7 @@
       state.runtime = response.runtime;
       hydrateWorkspacePrefs();
       showWorkspace();
+      renderWorkspaceCapabilities();
       await loadSessions();
       await restoreWorkspace();
       renderWorkspaceMode();
@@ -192,11 +236,21 @@
 
     await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
     clearWorkspaceState();
+    closeSettingsModal();
     resetFileBrowser();
     state.activeSessionId = null;
     state.me = null;
     state.runtime = null;
     state.sessions = [];
+    state.settings.activeTab = 'password';
+    state.settings.loadingUsers = false;
+    state.settings.permissionStatusMessage = '';
+    state.settings.selectedUserId = '';
+    state.settings.userEditStatusMessage = '';
+    state.settings.userStatusMessage = '';
+    state.settings.users = [];
+    state.settings.usersLoaded = false;
+    state.settings.activeTab = 'overview';
     state.workspaceMode = 'terminal';
     renderSessions();
     renderTabs();
@@ -206,6 +260,7 @@
   }
 
   async function handleCreateSession() {
+    requireClientPermission('terminal.create', '当前账号没有创建终端的权限');
     const config = await openSessionConfigModal({
       title: '新建终端',
       displayName: '',
@@ -227,13 +282,6 @@
     } catch (error) {
       window.alert(error.message);
     }
-  }
-
-  function openPasswordModal() {
-    elements.passwordError.textContent = '';
-    elements.passwordForm.reset();
-    elements.passwordModal.showModal();
-    window.setTimeout(() => elements.passwordCurrent.focus(), 0);
   }
 
   async function submitPasswordForm(event) {
@@ -258,13 +306,8 @@
       }),
     });
 
-    closePasswordModal();
+    elements.passwordForm.reset();
     window.alert('密码已更新');
-  }
-
-  function closePasswordModal() {
-    elements.passwordError.textContent = '';
-    elements.passwordModal.close();
   }
 
   async function loadSessions() {
@@ -292,14 +335,29 @@
     elements.workspaceView.classList.remove('hidden');
   }
 
+  function renderWorkspaceCapabilities() {
+    const canCreateTerminal = hasClientPermission('terminal.create');
+    const canViewFiles = hasClientPermission('files.view');
+
+    elements.newSessionButton.disabled = !canCreateTerminal;
+    elements.fileModeButton.disabled = !canViewFiles;
+
+    if (!canViewFiles) {
+      resetFileBrowser({ preserveMessage: false });
+      state.workspaceMode = 'terminal';
+      renderWorkspaceMode();
+    }
+  }
+
   function renderRuntimeStatus() {
     if (!state.runtime) {
       elements.runtimeStatus.textContent = '';
       return;
     }
 
+    const editorState = state.runtime.editor?.available ? 'code-server 已就绪' : 'code-server 未接通';
     elements.runtimeStatus.textContent = state.runtime.tmuxAvailable
-      ? `tmux 已可用，默认目录 ${state.runtime.defaultWorkdir}`
+      ? `tmux 已可用 · 工作目录 ${state.runtime.defaultWorkdir} · ${editorState}`
       : 'tmux 当前不可用';
   }
 
@@ -325,20 +383,12 @@
       cwd.title = session.cwd;
       cwd.textContent = session.cwd;
 
-      const meta = document.createElement('div');
-      meta.className = 'session-meta';
-      meta.innerHTML = `
-        <div class="session-meta-line" title="${escapeHtml(session.shell)}">${escapeHtml(session.shell)}</div>
-        ${session.startupCommand
-          ? `<div class="session-meta-line" title="${escapeHtml(session.startupCommand)}">${escapeHtml(session.startupCommand)}</div>`
-          : ''}
-      `;
-
       const actions = document.createElement('div');
       actions.className = 'session-actions';
 
       const openButton = document.createElement('button');
       openButton.textContent = getOpenButtonLabel(session.id);
+      openButton.disabled = !hasClientPermission('terminal.connect');
       openButton.addEventListener('click', () => {
         openSession(session.id).catch((error) => window.alert(error.message));
       });
@@ -347,6 +397,7 @@
       const editButton = document.createElement('button');
       editButton.className = 'secondary';
       editButton.textContent = '配置';
+      editButton.disabled = !hasClientPermission('terminal.configure');
       editButton.addEventListener('click', () => {
         editSessionConfig(session.id).catch((error) => window.alert(error.message));
       });
@@ -356,6 +407,7 @@
         const closeButton = document.createElement('button');
         closeButton.className = 'secondary';
         closeButton.textContent = '结束';
+        closeButton.disabled = !hasClientPermission('terminal.close');
         closeButton.addEventListener('click', async () => {
           if (!window.confirm(`确定结束终端 ${session.displayName} 吗？`)) {
             return;
@@ -377,6 +429,7 @@
         const deleteButton = document.createElement('button');
         deleteButton.className = 'secondary danger';
         deleteButton.textContent = '删除';
+        deleteButton.disabled = !hasClientPermission('terminal.delete');
         deleteButton.addEventListener('click', async () => {
           if (!window.confirm(`确定删除终端 ${session.displayName} 吗？`)) {
             return;
@@ -394,7 +447,7 @@
         actions.append(deleteButton);
       }
 
-      card.append(header, cwd, meta, actions);
+      card.append(header, cwd, actions);
       elements.sessionList.append(card);
     }
   }
@@ -430,6 +483,7 @@
   }
 
   async function openSession(sessionId) {
+    requireClientPermission('terminal.connect', '当前账号没有连接终端的权限');
     const existing = state.tabs.get(sessionId);
     if (existing) {
       activateTab(sessionId);
@@ -703,13 +757,9 @@
     }
 
     if (workspaceState?.fileBrowser?.sessionId === targetSessionId) {
-      state.fileBrowser.dockOpen = Boolean(workspaceState.fileBrowser.dockOpen);
       if (workspaceState.workspaceMode === 'files') {
         await openFileMode(workspaceState.fileBrowser.currentPath || getPreferredFilePath(), { persist: false });
         return;
-      }
-      if (state.fileBrowser.dockOpen) {
-        await bindFileBrowserToSession(targetSessionId, workspaceState.fileBrowser.currentPath || getPreferredFilePath());
       }
     }
 
@@ -749,7 +799,6 @@
       activeSessionId: state.activeSessionId,
       fileBrowser: {
         currentPath: state.fileBrowser.currentPath,
-        dockOpen: state.fileBrowser.dockOpen,
         rootPath: state.fileBrowser.rootPath,
         sessionId: state.fileBrowser.sessionId,
       },
@@ -847,16 +896,14 @@
 
   function setWorkspaceMode(mode, { persist = true } = {}) {
     state.workspaceMode = mode;
+    renderWorkspaceMode();
     if (mode === 'terminal') {
-      renderWorkspaceMode();
       const tab = getActiveTab();
       if (tab) {
         fitTerminal(tab);
         resizeTerminal(tab);
         tab.terminal.focus();
       }
-    } else {
-      renderWorkspaceMode();
     }
 
     if (persist) {
@@ -864,37 +911,8 @@
     }
   }
 
-  async function toggleFileDock() {
-    if (state.fileBrowser.dockOpen) {
-      closeFileDock();
-      return;
-    }
-
-    const sessionId = requireActiveSessionId();
-    await bindFileBrowserToSession(sessionId);
-    state.fileBrowser.dockOpen = true;
-    state.workspaceMode = 'terminal';
-    renderWorkspaceMode();
-    persistWorkspaceState();
-  }
-
-  function closeFileDock() {
-    state.fileBrowser.dockOpen = false;
-    if (state.workspaceMode === 'terminal') {
-      renderWorkspaceMode();
-      persistWorkspaceState();
-    }
-  }
-
-  function closeFilePanel() {
-    if (state.workspaceMode === 'files') {
-      setWorkspaceMode('terminal');
-      return;
-    }
-    closeFileDock();
-  }
-
   async function openFileMode(targetPath = '', { persist = true } = {}) {
+    requireClientPermission('files.view', '当前账号没有文件浏览权限');
     const sessionId = requireActiveSessionId();
     await bindFileBrowserToSession(sessionId, targetPath || getPreferredFilePath(sessionId));
     state.workspaceMode = 'files';
@@ -916,17 +934,13 @@
 
   function renderWorkspaceMode() {
     const isFileMode = state.workspaceMode === 'files';
-    const showFilePanel = isFileMode || state.fileBrowser.dockOpen;
+    const canViewFiles = hasClientPermission('files.view');
+    const showFilePanel = canViewFiles && isFileMode;
 
     elements.terminalModeButton.classList.toggle('active', !isFileMode);
     elements.fileModeButton.classList.toggle('active', isFileMode);
-    elements.terminalHost.classList.toggle('hidden', isFileMode);
-    elements.fileBrowserPanel.classList.toggle('hidden', !showFilePanel);
-    elements.fileDockToggle.classList.toggle('hidden', isFileMode);
-    elements.fileBrowserPanel.classList.toggle('mode-panel', isFileMode);
-    elements.fileBrowserPanel.classList.toggle('docked-panel', !isFileMode);
-    elements.filePanelClose.textContent = isFileMode ? '返回终端' : '收起';
-    elements.fileDockToggle.textContent = state.fileBrowser.dockOpen ? '收起文件' : '展开文件';
+    elements.terminalStage.classList.toggle('hidden', isFileMode);
+    elements.workspaceFileStage.classList.toggle('hidden', !showFilePanel);
     updateActiveStatus();
   }
 
@@ -939,14 +953,6 @@
   function renderSidebarState() {
     elements.workspaceView.classList.toggle('sidebar-collapsed', state.sidebarCollapsed);
     elements.sidebarToggleButton.textContent = state.sidebarCollapsed ? '展开' : '收起';
-  }
-
-  async function handleFilePathSubmit(event) {
-    event.preventDefault();
-    const nextPath = elements.filePathInput.value.trim();
-    await loadFileBrowser(nextPath || getPreferredFilePath(requireActiveSessionId()), {
-      sessionId: requireBoundFileSessionId(),
-    });
   }
 
   async function refreshFileBrowser() {
@@ -984,7 +990,7 @@
       state.fileBrowser.loading = false;
       state.fileBrowser.parentPath = response.parentPath;
       state.fileBrowser.rootPath = response.rootPath || '';
-      state.fileBrowser.selectedPath = '';
+      state.fileBrowser.selectedEntryKey = '';
       state.fileBrowser.sessionId = effectiveSessionId;
       state.fileBrowser.statusMessage = '';
       renderFileBrowser();
@@ -1000,7 +1006,6 @@
   }
 
   function renderFileBrowser() {
-    elements.filePathInput.value = state.fileBrowser.currentPath || '';
     if (!state.fileBrowser.sessionId) {
       elements.fileBrowserStatus.textContent = '请先打开终端，再使用文件模式。';
       elements.fileList.innerHTML = '<div class="empty-state"><p>文件模式依附于当前终端会话。</p></div>';
@@ -1014,7 +1019,7 @@
     } else if (state.fileBrowser.statusMessage) {
       elements.fileBrowserStatus.textContent = state.fileBrowser.statusMessage;
     } else {
-      elements.fileBrowserStatus.textContent = `${state.fileBrowser.currentPath} · 根目录 ${state.fileBrowser.rootPath || '—'} · ${state.fileBrowser.entries.length} 项`;
+      elements.fileBrowserStatus.textContent = `${state.fileBrowser.currentPath} · 工作目录根 ${state.fileBrowser.rootPath || '—'} · ${state.fileBrowser.entries.length} 项`;
     }
 
     elements.fileList.innerHTML = '';
@@ -1023,45 +1028,42 @@
       return;
     }
 
-    if (state.fileBrowser.entries.length === 0) {
-      elements.fileList.innerHTML = '<div class="empty-state"><p>当前目录没有可显示的文件。</p></div>';
-      return;
-    }
-
-    for (const entry of state.fileBrowser.entries) {
+    for (const entry of buildDisplayEntries()) {
       const row = document.createElement('article');
-      row.className = `file-row${entry.type === 'directory' ? ' directory-row' : ''}${state.fileBrowser.selectedPath === entry.path ? ' selected' : ''}`;
+      row.className = [
+        'file-row',
+        entry.type === 'directory' ? 'directory-row' : '',
+        entry.special ? 'special-row' : '',
+        entry.disabled ? 'disabled-row' : '',
+        state.fileBrowser.selectedEntryKey === getEntrySelectionKey(entry) ? 'selected' : '',
+      ].filter(Boolean).join(' ');
       row.dataset.path = entry.path;
       row.dataset.type = entry.type;
       row.innerHTML = `
         <div class="file-name-cell">
-          <span class="file-icon">${entry.type === 'directory' ? '▸' : '•'}</span>
+          <span class="file-icon">${getEntryIcon(entry)}</span>
           <div>
             <span class="file-name">${escapeHtml(entry.name)}</span>
           </div>
         </div>
-        <div class="file-kind">${entry.type === 'directory' ? '文件夹' : '文件'}</div>
-        <div class="file-meta">${entry.type === 'directory' ? '—' : formatBytes(entry.size)}</div>
+        <div class="file-kind">${escapeHtml(entry.kindLabel || (entry.type === 'directory' ? '文件夹' : '文件'))}</div>
+        <div class="file-meta">${entry.type === 'directory' || entry.size === null ? '—' : formatBytes(entry.size)}</div>
         <div class="file-meta">${entry.modifiedAt ? formatDateTime(entry.modifiedAt) : '—'}</div>
       `;
 
       row.addEventListener('click', () => {
-        state.fileBrowser.selectedPath = entry.path;
+        state.fileBrowser.selectedEntryKey = getEntrySelectionKey(entry);
         renderFileBrowser();
       });
 
       row.addEventListener('dblclick', () => {
-        state.fileBrowser.selectedPath = entry.path;
-        if (entry.type === 'directory') {
-          loadFileBrowser(entry.path, {
-            sessionId: requireBoundFileSessionId(),
-          }).catch((error) => window.alert(error.message));
-        }
+        state.fileBrowser.selectedEntryKey = getEntrySelectionKey(entry);
+        handleEntryOpen(entry).catch((error) => window.alert(error.message));
       });
 
       row.addEventListener('contextmenu', (event) => {
         event.preventDefault();
-        state.fileBrowser.selectedPath = entry.path;
+        state.fileBrowser.selectedEntryKey = getEntrySelectionKey(entry);
         renderFileBrowser();
         showContextMenu(event.clientX, event.clientY, buildEntryContextMenuItems(entry));
       });
@@ -1075,7 +1077,7 @@
       return;
     }
     event.preventDefault();
-    state.fileBrowser.selectedPath = '';
+    state.fileBrowser.selectedEntryKey = '';
     renderFileBrowser();
     showContextMenu(event.clientX, event.clientY, buildPanelContextMenuItems());
   }
@@ -1085,55 +1087,82 @@
       return;
     }
     event.preventDefault();
-    state.fileBrowser.selectedPath = '';
+    state.fileBrowser.selectedEntryKey = '';
     renderFileBrowser();
     showContextMenu(event.clientX, event.clientY, buildPanelContextMenuItems());
   }
 
   function buildPanelContextMenuItems() {
+    const boundSession = getBoundFileSession();
     return [
       {
         label: '刷新文件夹',
         action: () => refreshFileBrowser().catch((error) => window.alert(error.message)),
       },
       {
-        label: '上一级',
+        label: '打开上一级',
         disabled: !state.fileBrowser.parentPath,
         action: () => navigateToParentDirectory().catch((error) => window.alert(error.message)),
       },
       { separator: true },
       {
         label: '上传文件',
+        disabled: !hasClientPermission('files.upload'),
         action: () => triggerFileUpload(),
       },
       {
-        label: getEditorActionLabel('用 VS Code 打开当前目录'),
-        disabled: !state.runtime?.editor?.available,
+        label: 'VS Code 打开',
+        disabled: !canUseEditor(),
         action: () => openInEditor({
           path: state.fileBrowser.currentPath,
           targetType: 'directory',
         }).catch((error) => window.alert(error.message)),
       },
       {
-        label: getEditorActionLabel('关闭 VS Code'),
-        disabled: !state.runtime?.editor?.available,
+        label: '关闭 VS Code',
+        disabled: !canUseEditor() || !boundSession?.editorOpen,
         action: () => closeEditorForCurrentSession().catch((error) => window.alert(error.message)),
       },
     ];
   }
 
   function buildEntryContextMenuItems(entry) {
+    if (entry.special === 'current') {
+      return buildPanelContextMenuItems();
+    }
+
+    if (entry.special === 'parent') {
+      return [
+        {
+          label: '打开上一级',
+          disabled: !entry.path,
+          action: () => handleEntryOpen(entry).catch((error) => window.alert(error.message)),
+        },
+        {
+          label: 'VS Code 打开',
+          disabled: !entry.path || !canUseEditor(),
+          action: () => openInEditor({
+            path: entry.path,
+            targetType: 'directory',
+          }).catch((error) => window.alert(error.message)),
+        },
+        { separator: true },
+        {
+          label: '刷新文件夹',
+          action: () => refreshFileBrowser().catch((error) => window.alert(error.message)),
+        },
+      ];
+    }
+
     const items = [];
     if (entry.type === 'directory') {
       items.push({
         label: '打开文件夹',
-        action: () => loadFileBrowser(entry.path, {
-          sessionId: requireBoundFileSessionId(),
-        }).catch((error) => window.alert(error.message)),
+        action: () => handleEntryOpen(entry).catch((error) => window.alert(error.message)),
       });
       items.push({
-        label: getEditorActionLabel('用 VS Code 打开文件夹'),
-        disabled: !state.runtime?.editor?.available,
+        label: 'VS Code 打开',
+        disabled: !canUseEditor(),
         action: () => openInEditor({
           path: entry.path,
           targetType: 'directory',
@@ -1142,11 +1171,12 @@
     } else {
       items.push({
         label: '下载文件',
+        disabled: !hasClientPermission('files.download'),
         action: () => downloadFile(entry),
       });
       items.push({
-        label: getEditorActionLabel('用 VS Code 打开文件'),
-        disabled: !state.runtime?.editor?.available,
+        label: 'VS Code 打开',
+        disabled: !canUseEditor(),
         action: () => openInEditor({
           path: entry.path,
           targetType: 'file',
@@ -1158,10 +1188,12 @@
       { separator: true },
       {
         label: '修改文件名',
+        disabled: !hasClientPermission('files.rename'),
         action: () => renameEntry(entry).catch((error) => window.alert(error.message)),
       },
       {
         label: '删除',
+        disabled: !hasClientPermission('files.delete'),
         action: () => deleteEntry(entry).catch((error) => window.alert(error.message)),
       },
       { separator: true },
@@ -1170,7 +1202,7 @@
         action: () => refreshFileBrowser().catch((error) => window.alert(error.message)),
       },
       {
-        label: '上一级',
+        label: '打开上一级',
         disabled: !state.fileBrowser.parentPath,
         action: () => navigateToParentDirectory().catch((error) => window.alert(error.message)),
       },
@@ -1248,10 +1280,73 @@
   }
 
   function triggerFileUpload() {
+    if (!hasClientPermission('files.upload')) {
+      window.alert('当前账号没有上传文件的权限');
+      return;
+    }
     elements.fileUploadInput.click();
   }
 
+  function buildDisplayEntries() {
+    return [
+      {
+        kindLabel: '当前目录',
+        modifiedAt: null,
+        name: '.',
+        path: state.fileBrowser.currentPath,
+        special: 'current',
+        type: 'directory',
+      },
+      {
+        disabled: !state.fileBrowser.parentPath,
+        kindLabel: '上一级',
+        modifiedAt: null,
+        name: '..',
+        path: state.fileBrowser.parentPath || '',
+        special: 'parent',
+        type: 'directory',
+      },
+      ...state.fileBrowser.entries,
+    ];
+  }
+
+  async function handleEntryOpen(entry) {
+    if (entry.special === 'current') {
+      await refreshFileBrowser();
+      return;
+    }
+
+    if (entry.special === 'parent') {
+      if (!entry.path) {
+        return;
+      }
+      await navigateToParentDirectory();
+      return;
+    }
+
+    if (entry.type === 'directory') {
+      await loadFileBrowser(entry.path, {
+        sessionId: requireBoundFileSessionId(),
+      });
+    }
+  }
+
+  function getEntrySelectionKey(entry) {
+    return entry.special ? `special:${entry.special}` : entry.path;
+  }
+
+  function getEntryIcon(entry) {
+    if (entry.special === 'current') {
+      return '◦';
+    }
+    if (entry.special === 'parent') {
+      return '↰';
+    }
+    return entry.type === 'directory' ? '▸' : '•';
+  }
+
   async function handleFileUploadSelected(event) {
+    requireClientPermission('files.upload', '当前账号没有上传文件的权限');
     const files = [...(event.target.files || [])];
     if (files.length === 0) {
       return;
@@ -1309,6 +1404,7 @@
   }
 
   async function renameEntry(entry) {
+    requireClientPermission('files.rename', '当前账号没有重命名文件的权限');
     const nextName = window.prompt('输入新的文件名', entry.name);
     if (!nextName || nextName === entry.name) {
       return;
@@ -1327,6 +1423,7 @@
   }
 
   async function deleteEntry(entry) {
+    requireClientPermission('files.delete', '当前账号没有删除文件的权限');
     if (!window.confirm(`确定删除 ${entry.name} 吗？`)) {
       return;
     }
@@ -1343,6 +1440,7 @@
   }
 
   function downloadFile(entry) {
+    requireClientPermission('files.download', '当前账号没有下载文件的权限');
     const params = new URLSearchParams({
       path: entry.path,
       sessionId: requireBoundFileSessionId(),
@@ -1356,6 +1454,7 @@
   }
 
   async function openInEditor({ path: targetPath, targetType }) {
+    requireClientPermission('terminal.editor', '当前账号没有使用 VS Code 的权限');
     const sessionId = requireBoundFileSessionId();
     const result = await api(`/api/editor/sessions/${sessionId}/open`, {
       method: 'POST',
@@ -1369,9 +1468,7 @@
     if (!editorWindow) {
       window.alert(`VS Code 无法自动打开。\n请手动访问：${result.url}`);
     }
-    if (result.password && !result.reused) {
-      window.alert(`VS Code 已打开。\n首次登录密码：${result.password}`);
-    }
+    await loadSessions();
   }
 
   async function closeEditorForCurrentSession() {
@@ -1383,10 +1480,12 @@
   }
 
   async function closeEditorForSession(sessionId, { closeWindow = true, showAlert = false } = {}) {
+    requireClientPermission('terminal.editor', '当前账号没有使用 VS Code 的权限');
     await api(`/api/editor/sessions/${sessionId}/close`, {
       method: 'POST',
     });
     clearEditorWindowTracking(sessionId, { closeWindow });
+    await loadSessions();
     if (showAlert) {
       window.alert('VS Code 会话已关闭');
     }
@@ -1489,33 +1588,52 @@
       return;
     }
 
-    resetFileBrowser({ preserveDock: false, preserveMessage: false });
+    resetFileBrowser({ preserveMessage: false });
     state.workspaceMode = 'terminal';
     renderWorkspaceMode();
     persistWorkspaceState();
   }
 
-  function resetFileBrowser({ preserveDock = false, preserveMessage = false } = {}) {
+  function resetFileBrowser({ preserveMessage = false } = {}) {
     state.fileBrowser.currentPath = '';
     state.fileBrowser.entries = [];
     state.fileBrowser.loading = false;
     state.fileBrowser.parentPath = null;
     state.fileBrowser.rootPath = '';
-    state.fileBrowser.selectedPath = '';
+    state.fileBrowser.selectedEntryKey = '';
     state.fileBrowser.sessionId = null;
     state.fileBrowser.uploadBusy = false;
     if (!preserveMessage) {
       state.fileBrowser.statusMessage = '';
     }
-    if (!preserveDock) {
-      state.fileBrowser.dockOpen = false;
-    }
     renderFileBrowser();
   }
 
-  function getEditorActionLabel(label) {
-    const reason = state.runtime?.editor?.available ? '' : (state.runtime?.editor?.reason || '未配置');
-    return reason ? `${label}（${reason}）` : label;
+  function canUseEditor() {
+    return Boolean(state.runtime?.editor?.available) && hasClientPermission('terminal.editor');
+  }
+
+  function getBoundFileSession() {
+    return state.sessions.find((item) => item.id === state.fileBrowser.sessionId) || null;
+  }
+
+  function hasClientPermission(permissionKey) {
+    return Boolean(state.me?.permissions?.[permissionKey]);
+  }
+
+  function requireClientPermission(permissionKey, message) {
+    if (!hasClientPermission(permissionKey)) {
+      throw new Error(message || '当前账号没有执行该操作的权限');
+    }
+  }
+
+  async function refreshCurrentUser() {
+    const response = await api('/api/me');
+    state.me = response.user;
+    state.runtime = response.runtime;
+    renderWorkspaceCapabilities();
+    renderWorkspaceMode();
+    renderSessions();
   }
 
   async function api(url, options = {}) {
@@ -1643,5 +1761,353 @@
     state.configDialogResolver = null;
     elements.sessionConfigModal.close();
     resolve?.(null);
+  }
+
+  async function openSettingsModal(initialTab = state.settings.activeTab || 'overview') {
+    state.settings.activeTab = initialTab;
+    elements.passwordError.textContent = '';
+    renderSettingsModal();
+    elements.settingsModal.showModal();
+    if (settingsTabNeedsUserLoad(initialTab)) {
+      await ensureSettingsUsersLoaded();
+    }
+    focusSettingsTab(initialTab);
+  }
+
+  function closeSettingsModal() {
+    elements.passwordError.textContent = '';
+    if (elements.settingsModal.open) {
+      elements.settingsModal.close();
+    }
+  }
+
+  async function switchSettingsTab(tab) {
+    state.settings.activeTab = tab;
+    renderSettingsModal();
+    if (settingsTabNeedsUserLoad(tab)) {
+      await ensureSettingsUsersLoaded();
+    }
+    focusSettingsTab(tab);
+  }
+
+  function focusSettingsTab(tab) {
+    if (tab === 'overview') {
+      window.setTimeout(() => elements.settingsCloseTop.focus(), 0);
+      return;
+    }
+    if (tab === 'password') {
+      window.setTimeout(() => elements.passwordCurrent.focus(), 0);
+      return;
+    }
+    if (tab === 'users') {
+      window.setTimeout(() => elements.userCreateUsername.focus(), 0);
+      return;
+    }
+    window.setTimeout(() => elements.permissionsUserSelect.focus(), 0);
+  }
+
+  function settingsTabNeedsUserLoad(tab) {
+    return tab === 'users' || tab === 'permissions';
+  }
+
+  async function ensureSettingsUsersLoaded({ force = false } = {}) {
+    if (!canManageUsers() && !canManagePermissions()) {
+      renderSettingsModal();
+      return;
+    }
+    if (!force && (state.settings.usersLoaded || state.settings.loadingUsers)) {
+      renderSettingsModal();
+      return;
+    }
+
+    state.settings.loadingUsers = true;
+    renderSettingsModal();
+    try {
+      const response = await api('/api/admin/users');
+      state.settings.users = response.users || [];
+      state.settings.usersLoaded = true;
+      if (!state.settings.users.some((user) => String(user.id) === String(state.settings.selectedUserId))) {
+        state.settings.selectedUserId = String(state.settings.users.find((user) => user.id === state.me?.id)?.id || state.settings.users[0]?.id || '');
+      }
+    } finally {
+      state.settings.loadingUsers = false;
+      renderSettingsModal();
+    }
+  }
+
+  function renderSettingsModal() {
+    for (const button of elements.settingsTabs) {
+      button.classList.toggle('active', button.dataset.settingsTab === state.settings.activeTab);
+    }
+
+    for (const [tab, page] of Object.entries(elements.settingsPages)) {
+      page.classList.toggle('hidden', tab !== state.settings.activeTab);
+    }
+
+    renderSettingsOverview();
+    renderUserManagement();
+    renderPermissionManagement();
+  }
+
+  function renderSettingsOverview() {
+    const runtimeCards = [
+      {
+        title: '当前账号',
+        description: `${state.me?.username || '—'} · ${state.me?.role || '—'} · ${Object.values(state.me?.permissions || {}).filter(Boolean).length} 项权限启用`,
+      },
+      {
+        title: '工作目录边界',
+        description: `默认工作目录 ${state.runtime?.defaultWorkdir || '—'}。终端、文件模式和 VS Code 都被限制在当前会话工作目录根内。`,
+      },
+      {
+        title: '终端运行时',
+        description: state.runtime?.tmuxAvailable
+          ? `tmux 已可用，默认 shell 为 ${state.runtime.defaultShell || '—'}。`
+          : 'tmux 当前不可用。',
+      },
+      {
+        title: '编辑器代理',
+        description: state.runtime?.editor?.available
+          ? 'code-server 已接通，并通过同端口代理复用工作台登录态。'
+          : `code-server 未接通：${state.runtime?.editor?.reason || '当前宿主机不可用'}`,
+      },
+    ];
+
+    const capabilityCards = [
+      '浏览器终端支持中文输入、断线重连和多终端标签页。',
+      '文件模式支持类 Finder 列表浏览、右键下载、删除、重命名和 VS Code 打开。',
+      '系统配置集中承载修改密码、用户配置和权限配置。',
+      'macOS 当前启用了工作目录沙箱，`cd ..` 超出根目录时会被立即拉回并拒绝。',
+    ];
+
+    elements.settingsOverviewRuntime.innerHTML = runtimeCards
+      .map((card) => `
+        <article class="overview-card">
+          <strong>${escapeHtml(card.title)}</strong>
+          <span>${escapeHtml(card.description)}</span>
+        </article>
+      `)
+      .join('');
+
+    elements.settingsOverviewCapabilities.innerHTML = capabilityCards
+      .map((description, index) => `
+        <article class="overview-card">
+          <strong>${escapeHtml(`能力 ${index + 1}`)}</strong>
+          <span>${escapeHtml(description)}</span>
+        </article>
+      `)
+      .join('');
+  }
+
+  function renderUserManagement() {
+    const canEditUsers = canManageUsers();
+    const users = state.settings.users;
+    const selectedUser = users.find((user) => String(user.id) === String(state.settings.selectedUserId)) || null;
+
+    elements.userCreateUsername.disabled = !canEditUsers;
+    elements.userCreateRole.disabled = !canEditUsers;
+    elements.userCreatePassword.disabled = !canEditUsers;
+    elements.userCreateSubmit.disabled = !canEditUsers;
+    elements.userEditUsername.disabled = !canEditUsers || !selectedUser;
+    elements.userEditRole.disabled = !canEditUsers || !selectedUser;
+    elements.userEditPassword.disabled = !canEditUsers || !selectedUser;
+    elements.userEditSubmit.disabled = !canEditUsers || !selectedUser;
+
+    if (!canEditUsers) {
+      elements.userManagementStatus.textContent = '当前账号没有用户配置权限';
+    } else if (state.settings.loadingUsers) {
+      elements.userManagementStatus.textContent = '正在加载用户...';
+    } else {
+      elements.userManagementStatus.textContent = state.settings.userStatusMessage;
+    }
+
+    elements.userList.innerHTML = '';
+    if (users.length === 0) {
+      elements.userList.innerHTML = '<p class="session-meta">当前没有可配置用户。</p>';
+    } else {
+      for (const user of users) {
+        const row = document.createElement('article');
+        row.className = 'settings-user-row';
+        const copy = document.createElement('div');
+        copy.className = 'settings-user-copy';
+        copy.innerHTML = `
+          <strong>${escapeHtml(user.username)}</strong>
+          <span>${escapeHtml(user.role)} · ${Object.values(user.permissions || {}).filter(Boolean).length} 项权限</span>
+        `;
+
+        const action = document.createElement('button');
+        action.type = 'button';
+        action.className = 'secondary';
+        action.textContent = String(user.id) === String(state.settings.selectedUserId) ? '已选中' : '编辑';
+        action.disabled = !canEditUsers && !canManagePermissions();
+        action.addEventListener('click', () => {
+          state.settings.selectedUserId = String(user.id);
+          state.settings.userEditStatusMessage = '';
+          state.settings.permissionStatusMessage = '';
+          renderSettingsModal();
+        });
+
+        row.append(copy, action);
+        elements.userList.append(row);
+      }
+    }
+
+    if (selectedUser) {
+      elements.userEditId.value = selectedUser.id;
+      elements.userEditUsername.value = selectedUser.username;
+      elements.userEditRole.value = selectedUser.role;
+      if (!state.settings.userEditStatusMessage) {
+        elements.userEditStatus.textContent = `正在编辑 ${selectedUser.username}`;
+      } else {
+        elements.userEditStatus.textContent = state.settings.userEditStatusMessage;
+      }
+    } else {
+      elements.userEditId.value = '';
+      elements.userEditUsername.value = '';
+      elements.userEditRole.value = 'member';
+      elements.userEditStatus.textContent = canEditUsers ? '请选择一个用户后再编辑' : '当前账号没有用户配置权限';
+    }
+  }
+
+  function renderPermissionManagement() {
+    const canEditPermissions = canManagePermissions();
+    const users = state.settings.users;
+    const catalog = state.runtime?.permissionCatalog || [];
+
+    elements.permissionsUserSelect.disabled = !canEditPermissions || users.length === 0;
+    elements.permissionSave.disabled = !canEditPermissions || users.length === 0;
+    elements.permissionGrid.innerHTML = '';
+    elements.permissionsUserSelect.innerHTML = users
+      .map((user) => `<option value="${escapeHtml(String(user.id))}">${escapeHtml(user.username)} (${escapeHtml(user.role)})</option>`)
+      .join('');
+
+    if (state.settings.selectedUserId) {
+      elements.permissionsUserSelect.value = String(state.settings.selectedUserId);
+    }
+
+    elements.permissionsUserSelect.onchange = () => {
+      state.settings.selectedUserId = elements.permissionsUserSelect.value;
+      state.settings.permissionStatusMessage = '';
+      renderSettingsModal();
+    };
+
+    if (!canEditPermissions) {
+      elements.permissionManagementStatus.textContent = '当前账号没有权限配置权限';
+      return;
+    }
+
+    if (state.settings.loadingUsers) {
+      elements.permissionManagementStatus.textContent = '正在加载用户...';
+      return;
+    }
+
+    elements.permissionManagementStatus.textContent = state.settings.permissionStatusMessage;
+
+    const selectedUser = users.find((user) => String(user.id) === String(state.settings.selectedUserId));
+    if (!selectedUser) {
+      elements.permissionGrid.innerHTML = '<p class="session-meta">请选择一个用户。</p>';
+      return;
+    }
+
+    for (const category of ['terminal', 'files', 'system']) {
+      const group = document.createElement('section');
+      group.className = 'permission-group';
+      const title = document.createElement('h4');
+      title.textContent = category === 'terminal' ? '终端权限' : category === 'files' ? '文件权限' : '系统权限';
+      const list = document.createElement('div');
+      list.className = 'permission-list';
+
+      for (const definition of catalog.filter((item) => item.category === category)) {
+        const row = document.createElement('label');
+        row.className = 'permission-row';
+        row.innerHTML = `
+          <input type="checkbox" name="${escapeHtml(definition.key)}" ${selectedUser.permissions?.[definition.key] ? 'checked' : ''}>
+          <div>
+            <strong>${escapeHtml(definition.label)}</strong>
+            <span>${escapeHtml(definition.description)}</span>
+          </div>
+        `;
+        list.append(row);
+      }
+
+      group.append(title, list);
+      elements.permissionGrid.append(group);
+    }
+  }
+
+  async function submitUserCreateForm(event) {
+    event.preventDefault();
+    requireClientPermission('system.manageUsers', '当前账号没有用户配置权限');
+    state.settings.userStatusMessage = '';
+    const body = {
+      password: elements.userCreatePassword.value,
+      role: elements.userCreateRole.value,
+      username: elements.userCreateUsername.value.trim(),
+    };
+    const response = await api('/api/admin/users', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+    state.settings.userStatusMessage = `已添加用户 ${response.user.username}`;
+    elements.userCreateForm.reset();
+    elements.userCreateRole.value = 'member';
+    await ensureSettingsUsersLoaded({ force: true });
+  }
+
+  async function submitUserEditForm(event) {
+    event.preventDefault();
+    requireClientPermission('system.manageUsers', '当前账号没有用户配置权限');
+    const targetId = elements.userEditId.value;
+    if (!targetId) {
+      state.settings.userEditStatusMessage = '请选择一个用户';
+      renderSettingsModal();
+      return;
+    }
+
+    const body = {
+      password: elements.userEditPassword.value.trim(),
+      role: elements.userEditRole.value,
+      username: elements.userEditUsername.value.trim(),
+    };
+    await api(`/api/admin/users/${targetId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
+    state.settings.userEditPassword.value = '';
+    state.settings.userEditStatusMessage = '用户信息已更新';
+    await ensureSettingsUsersLoaded({ force: true });
+    await refreshCurrentUser();
+  }
+
+  async function submitPermissionForm(event) {
+    event.preventDefault();
+    requireClientPermission('system.managePermissions', '当前账号没有权限配置权限');
+    const targetId = elements.permissionsUserSelect.value;
+    if (!targetId) {
+      state.settings.permissionStatusMessage = '请选择一个用户';
+      renderSettingsModal();
+      return;
+    }
+
+    const permissions = {};
+    for (const definition of state.runtime?.permissionCatalog || []) {
+      permissions[definition.key] = Boolean(elements.permissionForm.elements[definition.key]?.checked);
+    }
+
+    await api(`/api/admin/users/${targetId}/permissions`, {
+      method: 'PATCH',
+      body: JSON.stringify({ permissions }),
+    });
+    state.settings.permissionStatusMessage = '权限已更新';
+    await ensureSettingsUsersLoaded({ force: true });
+    await refreshCurrentUser();
+  }
+
+  function canManageUsers() {
+    return hasClientPermission('system.manageUsers');
+  }
+
+  function canManagePermissions() {
+    return hasClientPermission('system.managePermissions');
   }
 })();

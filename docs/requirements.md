@@ -230,11 +230,17 @@
 - [storage_logging_and_health_20260403_071414.md](./achieved_tasks/storage_logging_and_health_20260403_071414.md)
 - [workspace_file_mode_and_ui_refinements_20260404_001316.md](./achieved_tasks/workspace_file_mode_and_ui_refinements_20260404_001316.md)
 - [workspace_file_mode_and_editor_sidecar_20260404_061918.md](./achieved_tasks/workspace_file_mode_and_editor_sidecar_20260404_061918.md)
+- [workspace_code_server_and_workdir_refinement_20260404_064352.md](./achieved_tasks/workspace_code_server_and_workdir_refinement_20260404_064352.md)
+- [editor_proxy_workspace_sandbox_and_system_config_20260404_070338.md](./achieved_tasks/editor_proxy_workspace_sandbox_and_system_config_20260404_070338.md)
+- [workspace_visual_refresh_and_shell_boundary_20260404_075135.md](./achieved_tasks/workspace_visual_refresh_and_shell_boundary_20260404_075135.md)
 
 ### 8.3 当前阶段进度
 
 - `TASK-002` 到 `TASK-007` 已完成并归档，MVP 主链路已经具备可运行基线
 - `TASK-012` 与 `TASK-013` 已补齐工作台文件模式、多行启动命令、右键文件操作和条件式编辑器侧车能力
+- `TASK-014` 已在当前 macOS 宿主机装好并接通 `code-server`，并继续收敛文件模式到“工作目录根内操作”的交互
+- `TASK-015` 已补齐系统配置、多用户与权限配置、工作目录沙箱，以及同端口免二次密码的 `code-server` 代理；终端模式现已收敛为纯终端视图
+- `TASK-016` 已完成工作台视觉收口、品牌 Logo、全屏系统配置中心与工作目录边界修复；`cd ..` 超出根目录时会被立即拒绝并回到工作目录根
 - 当前活动任务扩展为 `TASK-008` 到 `TASK-011`，覆盖跨平台验证、现状差距分析、验证矩阵整理和文档收口
 - `TASK-008` 仍阻塞于 Linux / WSL 实机环境缺失，`TASK-009` 到 `TASK-011` 用于先完成分析与交付准备
 
