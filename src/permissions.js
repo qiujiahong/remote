@@ -77,6 +77,12 @@ const PERMISSION_DEFINITIONS = [
     key: 'system.managePermissions',
     label: '权限配置',
   },
+  {
+    category: 'system',
+    description: '允许查看系统审计日志',
+    key: 'system.viewAudit',
+    label: '查看审计',
+  },
 ];
 
 const PERMISSION_KEYS = PERMISSION_DEFINITIONS.map((item) => item.key);
@@ -96,6 +102,7 @@ function defaultPermissionsForRole(role) {
     'files.rename': true,
     'files.upload': true,
     'files.view': true,
+    'system.viewAudit': false,
     'system.managePermissions': false,
     'system.manageUsers': false,
     'terminal.close': true,
@@ -108,6 +115,10 @@ function defaultPermissionsForRole(role) {
 }
 
 function normalizePermissions(input, role = 'member') {
+  if (role === 'admin') {
+    return Object.fromEntries(PERMISSION_KEYS.map((key) => [key, true]));
+  }
+
   const defaults = defaultPermissionsForRole(role);
   const source = (input && typeof input === 'object') ? input : {};
   const normalized = {};
@@ -175,6 +186,7 @@ function sanitizeUserRecord(user) {
   return {
     createdAt: user.createdAt,
     id: user.id,
+    mustChangePassword: Boolean(user.mustChangePassword),
     permissions: parsePermissionsJson(user.permissionsJson, user.role),
     role: user.role,
     updatedAt: user.updatedAt,

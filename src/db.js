@@ -23,6 +23,7 @@ class AppDatabase {
         password_hash TEXT NOT NULL,
         role TEXT NOT NULL DEFAULT 'admin',
         permissions_json TEXT NOT NULL DEFAULT '{}',
+        must_change_password INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -47,6 +48,7 @@ class AppDatabase {
         status TEXT NOT NULL,
         cwd TEXT NOT NULL,
         shell TEXT NOT NULL,
+        runtime_mode TEXT NOT NULL DEFAULT 'workspace',
         startup_command TEXT NOT NULL DEFAULT '',
         platform TEXT NOT NULL,
         tmux_session_name TEXT NOT NULL UNIQUE,
@@ -98,6 +100,8 @@ class AppDatabase {
 
     this.ensureUserColumns();
     this.ensureTerminalSessionColumns();
+    this.normalizeTerminalSessionDisplayNames();
+    this.ensureTerminalSessionNameUniqueness();
 
     this.ensureAdminUser();
   }
@@ -105,11 +109,72 @@ class AppDatabase {
   ensureTerminalSessionColumns() {
     const columns = this.db.prepare(`PRAGMA table_info(terminal_sessions)`).all();
     const names = new Set(columns.map((column) => column.name));
+    if (!names.has('runtime_mode')) {
+      this.db.exec(`
+        ALTER TABLE terminal_sessions
+        ADD COLUMN runtime_mode TEXT NOT NULL DEFAULT 'workspace'
+      `);
+    }
     if (!names.has('startup_command')) {
       this.db.exec(`
         ALTER TABLE terminal_sessions
         ADD COLUMN startup_command TEXT NOT NULL DEFAULT ''
       `);
+    }
+  }
+
+  ensureTerminalSessionNameUniqueness() {
+    this.db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_terminal_sessions_owner_display_name_nocase
+      ON terminal_sessions (owner_user_id, display_name COLLATE NOCASE)
+    `);
+  }
+
+  normalizeTerminalSessionDisplayNames() {
+    const rows = this.db.prepare(`
+      SELECT
+        id,
+        owner_user_id AS ownerUserId,
+        display_name AS displayName,
+        status,
+        created_at AS createdAt
+      FROM terminal_sessions
+      ORDER BY owner_user_id ASC, datetime(created_at) DESC, id DESC
+    `).all();
+
+    const grouped = new Map();
+    for (const row of rows) {
+      const key = terminalDisplayNameKey(row.ownerUserId, row.displayName);
+      if (!grouped.has(key)) {
+        grouped.set(key, []);
+      }
+      grouped.get(key).push(row);
+    }
+
+    for (const group of grouped.values()) {
+      if (group.length <= 1) {
+        continue;
+      }
+
+      const keeper = pickTerminalDisplayNameKeeper(group);
+      const reservedNames = new Set(rows
+        .filter((row) => row.ownerUserId === keeper.ownerUserId)
+        .map((row) => normalizeTerminalDisplayName(row.displayName)));
+
+      for (const row of group) {
+        if (row.id === keeper.id) {
+          continue;
+        }
+
+        if (['EXITED', 'ERROR'].includes(row.status)) {
+          this.deleteTerminalSession(row.id);
+          continue;
+        }
+
+        const renamed = nextUniqueTerminalDisplayName(row.displayName, reservedNames);
+        reservedNames.add(normalizeTerminalDisplayName(renamed));
+        this.updateTerminalSessionState(row.id, { displayName: renamed });
+      }
     }
   }
 
@@ -120,6 +185,12 @@ class AppDatabase {
       this.db.exec(`
         ALTER TABLE users
         ADD COLUMN permissions_json TEXT NOT NULL DEFAULT '{}'
+      `);
+    }
+    if (!names.has('must_change_password')) {
+      this.db.exec(`
+        ALTER TABLE users
+        ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0
       `);
     }
   }
@@ -133,8 +204,8 @@ class AppDatabase {
     const now = new Date().toISOString();
     const passwordHash = hashPassword(this.config.adminPassword);
     this.db.prepare(`
-      INSERT INTO users (username, password_hash, role, permissions_json, created_at, updated_at)
-      VALUES (?, ?, 'admin', ?, ?, ?)
+      INSERT INTO users (username, password_hash, role, permissions_json, must_change_password, created_at, updated_at)
+      VALUES (?, ?, 'admin', ?, 0, ?, ?)
     `).run(
       this.config.adminUsername,
       passwordHash,
@@ -159,6 +230,7 @@ class AppDatabase {
         password_hash AS passwordHash,
         role,
         permissions_json AS permissionsJson,
+        must_change_password AS mustChangePassword,
         created_at AS createdAt,
         updated_at AS updatedAt
       FROM users
@@ -174,6 +246,7 @@ class AppDatabase {
         password_hash AS passwordHash,
         role,
         permissions_json AS permissionsJson,
+        must_change_password AS mustChangePassword,
         created_at AS createdAt,
         updated_at AS updatedAt
       FROM users
@@ -189,6 +262,7 @@ class AppDatabase {
         password_hash AS passwordHash,
         role,
         permissions_json AS permissionsJson,
+        must_change_password AS mustChangePassword,
         created_at AS createdAt,
         updated_at AS updatedAt
       FROM users
@@ -199,25 +273,62 @@ class AppDatabase {
   updateUserPassword(id, passwordHash, updatedAt) {
     this.db.prepare(`
       UPDATE users
-      SET password_hash = ?, updated_at = ?
+      SET password_hash = ?, must_change_password = 0, updated_at = ?
       WHERE id = ?
     `).run(passwordHash, updatedAt, id);
   }
 
   createUser(user) {
     const result = this.db.prepare(`
-      INSERT INTO users (username, password_hash, role, permissions_json, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO users (username, password_hash, role, permissions_json, must_change_password, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(
       user.username,
       user.passwordHash,
       user.role,
       user.permissionsJson,
+      user.mustChangePassword ? 1 : 0,
       user.createdAt,
       user.updatedAt,
     );
 
     return this.getUserById(result.lastInsertRowid);
+  }
+
+  countTerminalSessionsOwnedByUser(userId) {
+    const result = this.db.prepare(`
+      SELECT COUNT(*) AS count
+      FROM terminal_sessions
+      WHERE owner_user_id = ?
+    `).get(userId);
+    return result.count;
+  }
+
+  deleteUser(id) {
+    this.db.prepare(`
+      DELETE FROM attach_tokens
+      WHERE user_id = ?
+    `).run(id);
+
+    this.db.prepare(`
+      DELETE FROM auth_sessions
+      WHERE user_id = ?
+    `).run(id);
+
+    this.db.prepare(`
+      DELETE FROM terminal_access_grants
+      WHERE user_id = ?
+    `).run(id);
+
+    this.db.prepare(`
+      DELETE FROM audit_logs
+      WHERE user_id = ?
+    `).run(id);
+
+    this.db.prepare(`
+      DELETE FROM users
+      WHERE id = ?
+    `).run(id);
   }
 
   updateUser(id, fields) {
@@ -227,7 +338,7 @@ class AppDatabase {
     }
 
     const assignments = keys.map((key) => `${camelToSnake(key)} = ?`).join(', ');
-    const values = keys.map((key) => fields[key]);
+    const values = keys.map((key) => normalizeSqlValue(fields[key]));
     values.push(id);
 
     this.db.prepare(`
@@ -263,17 +374,20 @@ class AppDatabase {
         s.id AS sessionId,
         s.user_id AS userId,
         s.token_hash AS tokenHash,
-        s.created_at AS createdAt,
-        s.last_seen_at AS lastSeenAt,
-        s.expires_at AS expiresAt,
-        s.revoked_at AS revokedAt,
-        s.ip_address AS ipAddress,
-        s.user_agent AS userAgent,
+        s.created_at AS sessionCreatedAt,
+        s.last_seen_at AS sessionLastSeenAt,
+        s.expires_at AS sessionExpiresAt,
+        s.revoked_at AS sessionRevokedAt,
+        s.ip_address AS sessionIpAddress,
+        s.user_agent AS sessionUserAgent,
         u.id AS id,
         u.username AS username,
         u.password_hash AS passwordHash,
         u.role AS role,
-        u.permissions_json AS permissionsJson
+        u.permissions_json AS permissionsJson,
+        u.must_change_password AS mustChangePassword,
+        u.created_at AS createdAt,
+        u.updated_at AS updatedAt
       FROM auth_sessions s
       JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = ?
@@ -299,10 +413,10 @@ class AppDatabase {
   createTerminalSession(session) {
     this.db.prepare(`
       INSERT INTO terminal_sessions (
-        id, owner_user_id, display_name, status, cwd, shell, startup_command, platform, tmux_session_name, created_at,
+        id, owner_user_id, display_name, status, cwd, shell, runtime_mode, startup_command, platform, tmux_session_name, created_at,
         last_attached_at, closed_at, exit_reason, active_connection_count
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0)
     `).run(
       session.id,
       session.ownerUserId,
@@ -310,7 +424,8 @@ class AppDatabase {
       session.status,
       session.cwd,
       session.shell,
-      session.startupCommand,
+      session.runtimeMode || 'workspace',
+      session.startupCommand || '',
       session.platform,
       session.tmuxSessionName,
       session.createdAt,
@@ -326,6 +441,7 @@ class AppDatabase {
         status,
         cwd,
         shell,
+        runtime_mode AS runtimeMode,
         startup_command AS startupCommand,
         platform,
         tmux_session_name AS tmuxSessionName,
@@ -349,6 +465,7 @@ class AppDatabase {
         s.status,
         s.cwd,
         s.shell,
+        s.runtime_mode AS runtimeMode,
         s.startup_command AS startupCommand,
         s.platform,
         s.tmux_session_name AS tmuxSessionName,
@@ -373,6 +490,7 @@ class AppDatabase {
         status,
         cwd,
         shell,
+        runtime_mode AS runtimeMode,
         startup_command AS startupCommand,
         platform,
         tmux_session_name AS tmuxSessionName,
@@ -384,6 +502,34 @@ class AppDatabase {
       FROM terminal_sessions
       WHERE id = ?
     `).get(id);
+  }
+
+  getTerminalSessionByOwnerAndName(ownerUserId, displayName, excludeId = null) {
+    const normalizedExcludeId = excludeId ? String(excludeId) : null;
+    return this.db.prepare(`
+      SELECT
+        id,
+        owner_user_id AS ownerUserId,
+        display_name AS displayName,
+        status,
+        cwd,
+        shell,
+        runtime_mode AS runtimeMode,
+        startup_command AS startupCommand,
+        platform,
+        tmux_session_name AS tmuxSessionName,
+        created_at AS createdAt,
+        last_attached_at AS lastAttachedAt,
+        closed_at AS closedAt,
+        exit_reason AS exitReason,
+        active_connection_count AS activeConnectionCount
+      FROM terminal_sessions
+      WHERE owner_user_id = ?
+        AND display_name = ?
+        COLLATE NOCASE
+        AND (? IS NULL OR id != ?)
+      LIMIT 1
+    `).get(ownerUserId, displayName, normalizedExcludeId, normalizedExcludeId);
   }
 
   getTerminalAccessGrant(terminalSessionId, userId) {
@@ -544,10 +690,64 @@ class AppDatabase {
       record.createdAt,
     );
   }
+
+  listAuditLogs(limit = 200) {
+    const resolvedLimit = Math.max(1, Math.min(500, Number.parseInt(limit, 10) || 200));
+    return this.db.prepare(`
+      SELECT
+        l.id,
+        l.user_id AS userId,
+        u.username AS username,
+        l.event_type AS eventType,
+        l.target_type AS targetType,
+        l.target_id AS targetId,
+        l.result,
+        l.ip_address AS ipAddress,
+        l.user_agent AS userAgent,
+        l.metadata_json AS metadataJson,
+        l.created_at AS createdAt
+      FROM audit_logs l
+      LEFT JOIN users u ON u.id = l.user_id
+      ORDER BY datetime(l.created_at) DESC, l.id DESC
+      LIMIT ?
+    `).all(resolvedLimit);
+  }
 }
 
 function camelToSnake(value) {
   return value.replace(/[A-Z]/g, (character) => `_${character.toLowerCase()}`);
+}
+
+function normalizeSqlValue(value) {
+  if (typeof value === 'boolean') {
+    return value ? 1 : 0;
+  }
+  return value;
+}
+
+function terminalDisplayNameKey(ownerUserId, displayName) {
+  return `${ownerUserId}:${normalizeTerminalDisplayName(displayName)}`;
+}
+
+function normalizeTerminalDisplayName(displayName) {
+  return String(displayName || '').trim().toLowerCase();
+}
+
+function pickTerminalDisplayNameKeeper(group) {
+  const active = group.filter((row) => !['EXITED', 'ERROR'].includes(row.status));
+  const candidates = active.length > 0 ? active : group;
+  return candidates[0];
+}
+
+function nextUniqueTerminalDisplayName(baseName, reservedNames) {
+  const original = String(baseName || 'terminal').trim() || 'terminal';
+  let index = 2;
+  let candidate = `${original} (${index})`;
+  while (reservedNames.has(normalizeTerminalDisplayName(candidate))) {
+    index += 1;
+    candidate = `${original} (${index})`;
+  }
+  return candidate;
 }
 
 module.exports = {

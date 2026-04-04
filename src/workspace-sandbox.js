@@ -1,4 +1,5 @@
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const SAFE_EXECUTABLE_ROOTS = [
@@ -41,10 +42,13 @@ function getWorkspaceSandboxStatus(config) {
   };
 }
 
-function prepareWorkspaceSandbox({ config, sessionId, shellPath, workspaceRoot }) {
+function prepareWorkspaceSandbox({ config, sessionId, shellPath, runtimeMode = 'workspace', workspaceRoot }) {
   const status = getWorkspaceSandboxStatus(config);
+  const useSandbox = runtimeMode !== 'tooling' && status.available;
   if (!status.available) {
-    return null;
+    if (runtimeMode !== 'tooling') {
+      return null;
+    }
   }
 
   const runtimeDir = path.join(config.runtimeDir, 'workspace-sandbox', sessionId);
@@ -59,10 +63,12 @@ function prepareWorkspaceSandbox({ config, sessionId, shellPath, workspaceRoot }
   fs.mkdirSync(tempDir, { recursive: true });
   const shellFiles = writeShellBoundaryFiles({ tempDir, workspaceRoot });
 
-  fs.writeFileSync(profilePath, buildSandboxProfile({
-    shellPath,
-    workspaceRoot,
-  }), 'utf8');
+  if (useSandbox) {
+    fs.writeFileSync(profilePath, buildSandboxProfile({
+      shellPath,
+      workspaceRoot,
+    }), 'utf8');
+  }
 
   fs.writeFileSync(launcherPath, buildLauncherScript(), { encoding: 'utf8', mode: 0o755 });
   fs.chmodSync(launcherPath, 0o755);
@@ -70,18 +76,65 @@ function prepareWorkspaceSandbox({ config, sessionId, shellPath, workspaceRoot }
   return {
     command: launcherPath,
     environment: {
+      RDA_WORKSPACE_HOME: runtimeMode === 'tooling'
+        ? path.resolve(process.env.HOME || os.homedir() || workspaceRoot)
+        : workspaceRoot,
       RDA_WORKSPACE_ROOT: workspaceRoot,
-      RDA_WORKSPACE_SANDBOX_BINARY: config.workspaceSandboxBinary,
-      RDA_WORKSPACE_SANDBOX_PROFILE: profilePath,
+      RDA_WORKSPACE_SANDBOX_BINARY: useSandbox ? config.workspaceSandboxBinary : '',
+      RDA_WORKSPACE_SANDBOX_PROFILE: useSandbox ? profilePath : '',
       RDA_WORKSPACE_SHELL: shellPath,
       RDA_WORKSPACE_BASH_RC: shellFiles.bashRcPath,
       RDA_WORKSPACE_FISH_CONFIG_DIR: shellFiles.fishConfigDir,
       RDA_WORKSPACE_TMPDIR: tempDir,
+      RDA_WORKSPACE_USE_SANDBOX: useSandbox ? '1' : '0',
       RDA_WORKSPACE_ZDOTDIR: shellFiles.zshDir,
     },
     internalDir,
     runtimeDir,
     tempDir,
+  };
+}
+
+function inspectWorkspaceRuntime({
+  config,
+  sessionId,
+  runtimeMode = 'workspace',
+  sandboxStatus = getWorkspaceSandboxStatus(config),
+}) {
+  const profilePath = path.join(config.runtimeDir, 'workspace-sandbox', sessionId, 'profile.sb');
+  const normalizedRuntimeMode = runtimeMode === 'tooling' ? 'tooling' : 'workspace';
+  const profileExists = fs.existsSync(profilePath);
+
+  if (normalizedRuntimeMode === 'tooling') {
+    return {
+      profileExists,
+      requiresRestart: profileExists,
+      sandboxVersion: profileExists ? 'stale-workspace' : 'tooling',
+    };
+  }
+
+  if (!sandboxStatus?.available) {
+    return {
+      profileExists,
+      requiresRestart: false,
+      sandboxVersion: 'current',
+    };
+  }
+
+  if (!profileExists) {
+    return {
+      profileExists: false,
+      requiresRestart: true,
+      sandboxVersion: 'missing',
+    };
+  }
+
+  const profile = fs.readFileSync(profilePath, 'utf8');
+  const currentProfile = profile.includes('(system-network)') && profile.includes('(path-ancestors ');
+  return {
+    profileExists: true,
+    requiresRestart: !currentProfile,
+    sandboxVersion: currentProfile ? 'current' : 'legacy',
   };
 }
 
@@ -106,20 +159,23 @@ function cleanupWorkspaceSandbox({ config, sessionId, workspaceRoot }) {
 }
 
 function buildSandboxProfile({ shellPath, workspaceRoot }) {
+  const executableRoots = getExecutableRoots(shellPath);
   const rules = [
     '(version 1)',
     '(deny default)',
     '(import "/System/Library/Sandbox/Profiles/system.sb")',
+    '(system-network)',
     '(allow process*)',
     '(allow network*)',
     '(allow file-read* file-write* file-map-executable (subpath ' + literal(workspaceRoot) + '))',
   ];
 
-  for (const safeRoot of SAFE_EXECUTABLE_ROOTS) {
+  for (const safeRoot of executableRoots) {
     rules.push('(allow file-read* file-map-executable (subpath ' + literal(safeRoot) + '))');
+    rules.push('(allow file-read-metadata file-test-existence (path-ancestors ' + literal(safeRoot) + '))');
   }
 
-  if (!SAFE_EXECUTABLE_ROOTS.some((root) => isSameOrDescendant(root, shellPath))) {
+  if (!executableRoots.some((root) => isSameOrDescendant(root, shellPath))) {
     rules.push('(allow file-read* file-map-executable (literal ' + literal(shellPath) + '))');
     rules.push('(allow file-read-metadata file-test-existence (path-ancestors ' + literal(shellPath) + '))');
   }
@@ -132,7 +188,7 @@ function buildLauncherScript() {
 set -eu
 
 mkdir -p "$RDA_WORKSPACE_TMPDIR"
-export HOME="$RDA_WORKSPACE_ROOT"
+export HOME="$RDA_WORKSPACE_HOME"
 export TMPDIR="$RDA_WORKSPACE_TMPDIR"
 export HISTFILE="$RDA_WORKSPACE_TMPDIR/.shell_history"
 export XDG_CACHE_HOME="$RDA_WORKSPACE_TMPDIR/xdg-cache"
@@ -142,19 +198,38 @@ export CDPATH=
 mkdir -p "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" "$ZDOTDIR" "$RDA_WORKSPACE_FISH_CONFIG_DIR"
 
 SHELL_NAME="$(basename "$RDA_WORKSPACE_SHELL")"
+
+if [ "\${RDA_WORKSPACE_USE_SANDBOX:-0}" = "1" ] && [ -n "\${RDA_WORKSPACE_SANDBOX_BINARY:-}" ] && [ -n "\${RDA_WORKSPACE_SANDBOX_PROFILE:-}" ]; then
+  case "$SHELL_NAME" in
+    zsh)
+      exec "$RDA_WORKSPACE_SANDBOX_BINARY" -f "$RDA_WORKSPACE_SANDBOX_PROFILE" -- "$RDA_WORKSPACE_SHELL" -i -o NO_MONITOR -o NO_GLOBAL_RCS
+      ;;
+    bash)
+      exec "$RDA_WORKSPACE_SANDBOX_BINARY" -f "$RDA_WORKSPACE_SANDBOX_PROFILE" -- "$RDA_WORKSPACE_SHELL" --noprofile --rcfile "$RDA_WORKSPACE_BASH_RC" -i
+      ;;
+    fish)
+      export XDG_CONFIG_HOME="$RDA_WORKSPACE_FISH_CONFIG_DIR"
+      exec "$RDA_WORKSPACE_SANDBOX_BINARY" -f "$RDA_WORKSPACE_SANDBOX_PROFILE" -- "$RDA_WORKSPACE_SHELL" --private
+      ;;
+    *)
+      exec "$RDA_WORKSPACE_SANDBOX_BINARY" -f "$RDA_WORKSPACE_SANDBOX_PROFILE" -- "$RDA_WORKSPACE_SHELL"
+      ;;
+  esac
+fi
+
 case "$SHELL_NAME" in
   zsh)
-    exec "$RDA_WORKSPACE_SANDBOX_BINARY" -f "$RDA_WORKSPACE_SANDBOX_PROFILE" "$RDA_WORKSPACE_SHELL" -i -o NO_MONITOR -o NO_GLOBAL_RCS
+    exec "$RDA_WORKSPACE_SHELL" -i -o NO_MONITOR -o NO_GLOBAL_RCS
     ;;
   bash)
-    exec "$RDA_WORKSPACE_SANDBOX_BINARY" -f "$RDA_WORKSPACE_SANDBOX_PROFILE" "$RDA_WORKSPACE_SHELL" --noprofile --rcfile "$RDA_WORKSPACE_BASH_RC" -i
+    exec "$RDA_WORKSPACE_SHELL" --noprofile --rcfile "$RDA_WORKSPACE_BASH_RC" -i
     ;;
   fish)
     export XDG_CONFIG_HOME="$RDA_WORKSPACE_FISH_CONFIG_DIR"
-    exec "$RDA_WORKSPACE_SANDBOX_BINARY" -f "$RDA_WORKSPACE_SANDBOX_PROFILE" "$RDA_WORKSPACE_SHELL" --private
+    exec "$RDA_WORKSPACE_SHELL" --private
     ;;
   *)
-    exec "$RDA_WORKSPACE_SANDBOX_BINARY" -f "$RDA_WORKSPACE_SANDBOX_PROFILE" "$RDA_WORKSPACE_SHELL"
+    exec "$RDA_WORKSPACE_SHELL"
     ;;
 esac
 `;
@@ -188,12 +263,28 @@ function writeShellBoundaryFiles({ tempDir, workspaceRoot }) {
 function buildZshRc(workspaceRoot) {
   const quotedRoot = shellQuote(workspaceRoot);
   return `typeset -gr RDA_WORKSPACE_ROOT_ABS=${quotedRoot}
+export HISTFILE="${'${HISTFILE:-$HOME/.zhistory}'}"
+export HISTSIZE=5000
+export SAVEHIST=5000
+setopt APPEND_HISTORY SHARE_HISTORY HIST_IGNORE_DUPS HIST_IGNORE_SPACE HIST_FIND_NO_DUPS AUTO_LIST AUTO_MENU COMPLETE_IN_WORD
+zmodload zsh/complist
+autoload -Uz compinit history-beginning-search-backward-end history-beginning-search-forward-end
+compinit -d "$RDA_WORKSPACE_TMPDIR/.zcompdump"
 
 bindkey -e
 bindkey '^[[A' up-line-or-history
 bindkey '^[[OA' up-line-or-history
 bindkey '^[[B' down-line-or-history
 bindkey '^[[OB' down-line-or-history
+[[ -n "$terminfo[kcuu1]" ]] && bindkey "$terminfo[kcuu1]" up-line-or-history
+[[ -n "$terminfo[kcud1]" ]] && bindkey "$terminfo[kcud1]" down-line-or-history
+bindkey '^[OA' up-line-or-history
+bindkey '^[OB' down-line-or-history
+bindkey '^I' expand-or-complete
+bindkey '^[[Z' reverse-menu-complete
+[[ -n "$terminfo[kcbt]" ]] && bindkey "$terminfo[kcbt]" reverse-menu-complete
+zstyle ':completion:*' menu select
+zstyle ':completion:*' matcher-list 'm:{a-z}={A-Za-z}'
 
 _rda_workspace_recover() {
   builtin cd -- "$RDA_WORKSPACE_ROOT_ABS" 2>/dev/null || return 1
@@ -239,11 +330,27 @@ popd() {
 function buildBashRc(workspaceRoot) {
   const quotedRoot = shellQuote(workspaceRoot);
   return `RDA_WORKSPACE_ROOT_ABS=${quotedRoot}
+HISTFILE="${'${HISTFILE:-$HOME/.bash_history}'}"
+HISTSIZE=5000
+HISTFILESIZE=5000
+shopt -s histappend
+bind 'set show-all-if-ambiguous on'
+bind 'set completion-ignore-case on'
+bind 'set menu-complete-display-prefix on'
 
 bind '"\\e[A": previous-history'
 bind '"\\eOA": previous-history'
 bind '"\\e[B": next-history'
 bind '"\\eOB": next-history'
+bind '"\\t": menu-complete'
+
+if [ -r /opt/homebrew/etc/profile.d/bash_completion.sh ]; then
+  . /opt/homebrew/etc/profile.d/bash_completion.sh
+elif [ -r /usr/local/etc/profile.d/bash_completion.sh ]; then
+  . /usr/local/etc/profile.d/bash_completion.sh
+elif [ -r /etc/bash_completion ]; then
+  . /etc/bash_completion
+fi
 
 __rda_workspace_recover() {
   builtin cd -- "$RDA_WORKSPACE_ROOT_ABS" 2>/dev/null || return 1
@@ -289,6 +396,7 @@ popd() {
 function buildFishRc(workspaceRoot) {
   const quotedRoot = shellQuote(workspaceRoot);
   return `set -gx RDA_WORKSPACE_ROOT_ABS ${quotedRoot}
+set -gx fish_history rda_workspace_history
 
 bind \\e\\[A up-or-search
 bind \\eOA up-or-search
@@ -362,12 +470,63 @@ function pruneIfEmpty(targetPath) {
   }
 }
 
+function getExecutableRoots(shellPath) {
+  const roots = new Set(SAFE_EXECUTABLE_ROOTS);
+  for (const entry of String(process.env.PATH || '').split(path.delimiter)) {
+    addExecutableRootCandidates(roots, entry);
+  }
+  if (shellPath) {
+    addExecutableRootCandidates(roots, shellPath);
+  }
+  return [...roots];
+}
+
+function addExecutableRootCandidates(roots, candidatePath) {
+  const normalized = candidatePath && path.resolve(candidatePath);
+  if (!normalized || !fs.existsSync(normalized)) {
+    return;
+  }
+
+  const variants = new Set([normalized]);
+  try {
+    variants.add(fs.realpathSync(normalized));
+  } catch (error) {
+    // Ignore realpath failures and fall back to the original path.
+  }
+
+  for (const variant of variants) {
+    let stat;
+    try {
+      stat = fs.statSync(variant);
+    } catch (error) {
+      continue;
+    }
+
+    const baseDir = stat.isDirectory() ? variant : path.dirname(variant);
+    roots.add(baseDir);
+
+    const parentOfBaseDir = path.dirname(baseDir);
+    if (['bin', 'sbin', 'libexec'].includes(path.basename(baseDir)) && parentOfBaseDir !== path.parse(baseDir).root) {
+      roots.add(parentOfBaseDir);
+    }
+
+    if (['bin', 'sbin', 'libexec'].includes(path.basename(parentOfBaseDir))) {
+      const grandParentDir = path.dirname(parentOfBaseDir);
+      if (grandParentDir !== path.parse(parentOfBaseDir).root) {
+        roots.add(grandParentDir);
+      }
+    }
+  }
+}
+
 module.exports = {
   buildBashRc,
   buildFishRc,
   buildLauncherScript,
+  buildSandboxProfile,
   buildZshRc,
   cleanupWorkspaceSandbox,
   getWorkspaceSandboxStatus,
+  inspectWorkspaceRuntime,
   prepareWorkspaceSandbox,
 };

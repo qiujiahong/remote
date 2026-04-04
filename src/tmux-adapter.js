@@ -121,6 +121,13 @@ class TmuxAdapter {
     this.runSync(['send-keys', '-t', paneId, '-l', data]);
   }
 
+  sendNamedKeyToPane(paneId, keyName) {
+    if (!keyName) {
+      return;
+    }
+    this.runSync(['send-keys', '-t', paneId, keyName]);
+  }
+
   sendTextBlockToPane(paneId, text) {
     const normalized = String(text || '').replaceAll('\r\n', '\n');
     const lines = normalized.split('\n');

@@ -1,0 +1,2 @@
+2026-04-04T03:15:39.261797Z  INFO codex_cli::login: starting device code login flow
+2026-04-04T03:15:39.261825Z  INFO codex_client::custom_ca: using system root certificates because no CA override environment variable was selected codex_ca_certificate_configured=false ssl_cert_file_configured=false

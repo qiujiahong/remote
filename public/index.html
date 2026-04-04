@@ -4,15 +4,16 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Remote Dev Assistant</title>
-    <link rel="stylesheet" href="/vendor/xterm.css">
-    <link rel="stylesheet" href="/app.css">
+    <link rel="icon" href="logo.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="vendor/xterm.css">
+    <link rel="stylesheet" href="app.css">
   </head>
   <body>
     <div id="app">
       <section id="login-view" class="view">
         <div class="card login-card">
           <div class="brand-shell login-brand">
-            <img src="/logo.svg" alt="RDA" class="brand-logo">
+            <img src="logo.svg" alt="RDA" class="brand-logo">
             <div>
               <span class="brand-kicker">Remote Dev Assistant</span>
               <h1>远程开发控制台</h1>
@@ -22,7 +23,7 @@
           <div class="login-note-grid">
             <article class="login-note-card">
               <strong>终端工作台</strong>
-              <span>多会话、断线恢复、工作目录受限运行。</span>
+              <span>多会话、断线恢复、开发工具兼容终端。</span>
             </article>
             <article class="login-note-card">
               <strong>文件模式</strong>
@@ -32,11 +33,11 @@
           <form id="login-form">
             <label>
               用户名
-              <input id="username" name="username" type="text" autocomplete="username" value="admin">
+              <input id="username" name="username" type="text" autocomplete="username" placeholder="输入用户名">
             </label>
             <label>
               密码
-              <input id="password" name="password" type="password" autocomplete="current-password" value="changeme123!">
+              <input id="password" name="password" type="password" autocomplete="current-password" placeholder="输入密码">
             </label>
             <button type="submit">登录</button>
           </form>
@@ -49,13 +50,12 @@
           <div class="sidebar-header">
             <div class="sidebar-copy">
               <div class="brand-shell sidebar-brand">
-                <img src="/logo.svg" alt="RDA" class="brand-logo">
+                <img src="logo.svg" alt="RDA" class="brand-logo">
                 <div>
                   <span class="brand-kicker">RDA Console</span>
                   <h2>终端会话</h2>
                 </div>
               </div>
-              <p id="runtime-status"></p>
             </div>
             <button id="sidebar-toggle-button" type="button" class="secondary sidebar-toggle-button">收起</button>
           </div>
@@ -63,6 +63,9 @@
             <button id="new-session-button">新建终端</button>
             <button id="refresh-sessions-button" class="secondary">刷新</button>
           </div>
+          <label class="session-search-shell">
+            <input id="session-search-input" type="search" placeholder="搜索终端名称或工作目录">
+          </label>
           <div id="session-list" class="session-list"></div>
         </aside>
 
@@ -70,7 +73,7 @@
           <header class="workspace-header">
             <div class="workspace-brand">
               <div class="brand-shell compact-brand">
-                <img src="/logo.svg" alt="RDA" class="brand-logo">
+                <img src="logo.svg" alt="RDA" class="brand-logo">
                 <div>
                   <span class="brand-kicker">Remote Dev Assistant</span>
                   <strong>远程开发控制台</strong>
@@ -125,22 +128,44 @@
 
     <div id="context-menu" class="context-menu hidden"></div>
 
+    <dialog id="app-dialog-modal" class="app-dialog-modal">
+      <form id="app-dialog-form" class="app-dialog-card" method="dialog">
+        <div class="session-modal-header">
+          <div>
+            <span id="app-dialog-kicker" class="brand-kicker">System Dialog</span>
+            <h3 id="app-dialog-title">提示</h3>
+          </div>
+        </div>
+        <p id="app-dialog-message" class="app-dialog-message"></p>
+        <label id="app-dialog-input-shell" class="hidden">
+          <span id="app-dialog-input-label">输入</span>
+          <input id="app-dialog-input" type="text">
+        </label>
+        <p id="app-dialog-error" class="error-text dialog-error"></p>
+        <div class="session-modal-actions">
+          <button id="app-dialog-cancel" type="button" class="secondary">取消</button>
+          <button id="app-dialog-confirm" type="submit">确定</button>
+        </div>
+      </form>
+    </dialog>
+
     <dialog id="settings-modal" class="session-modal settings-modal">
       <div class="settings-shell">
         <aside class="settings-sidebar-panel">
           <div class="brand-shell settings-brand">
-            <img src="/logo.svg" alt="RDA" class="brand-logo">
+            <img src="logo.svg" alt="RDA" class="brand-logo">
             <div>
               <span class="brand-kicker">Control Center</span>
               <h3>系统配置</h3>
             </div>
           </div>
-          <p class="settings-sidebar-copy">集中管理账号、安全边界、文件权限和本机运行能力。</p>
+          <p class="settings-sidebar-copy">统一管理账号、权限矩阵、审计轨迹与本机开发能力。</p>
           <nav class="settings-nav">
-            <button data-settings-tab="overview" type="button" class="secondary settings-tab active">系统介绍</button>
-            <button data-settings-tab="password" type="button" class="secondary settings-tab">修改密码</button>
+            <button data-settings-tab="overview" type="button" class="secondary settings-tab active">系统总览</button>
+            <button data-settings-tab="profile" type="button" class="secondary settings-tab">我的信息</button>
             <button data-settings-tab="users" type="button" class="secondary settings-tab">用户配置</button>
             <button data-settings-tab="permissions" type="button" class="secondary settings-tab">权限配置</button>
+            <button data-settings-tab="audit" type="button" class="secondary settings-tab">审计日志</button>
           </nav>
         </aside>
         <div class="settings-main-panel">
@@ -166,103 +191,87 @@
               <div id="settings-overview-runtime" class="settings-overview-grid"></div>
               <div id="settings-overview-capabilities" class="settings-overview-grid"></div>
             </section>
-            <section id="settings-page-password" class="settings-page">
-              <form id="password-form" class="settings-form">
-                <label>
-                  当前密码
-                  <input id="password-current" name="currentPassword" type="password" autocomplete="current-password" required>
-                </label>
-                <label>
-                  新密码
-                  <input id="password-next" name="nextPassword" type="password" autocomplete="new-password" minlength="8" required>
-                </label>
-                <label>
-                  确认新密码
-                  <input id="password-confirm" name="confirmPassword" type="password" autocomplete="new-password" minlength="8" required>
-                </label>
-                <p id="password-error" class="error-text dialog-error"></p>
+            <section id="settings-page-profile" class="settings-page hidden">
+              <form id="profile-form" class="settings-form">
+                <div class="settings-block">
+                  <div class="settings-block-header">
+                    <h4>我的信息</h4>
+                    <p class="session-meta">编辑当前登录用户资料。首次登录必须修改密码后才能继续使用工作台。</p>
+                  </div>
+                  <label>
+                    用户名
+                    <input id="profile-username" name="username" type="text" autocomplete="username" required>
+                  </label>
+                </div>
+
+                <div class="settings-block">
+                  <div class="settings-block-header">
+                    <h4>修改密码</h4>
+                    <p class="session-meta">密码至少 8 位，必须同时包含字母、数字和特殊符号。</p>
+                  </div>
+                  <label>
+                    当前密码
+                    <input id="profile-current-password" name="currentPassword" type="password" autocomplete="current-password">
+                  </label>
+                  <label>
+                    新密码
+                    <input id="profile-next-password" name="nextPassword" type="password" autocomplete="new-password" minlength="8">
+                  </label>
+                  <label>
+                    确认新密码
+                    <input id="profile-confirm-password" name="confirmPassword" type="password" autocomplete="new-password" minlength="8">
+                  </label>
+                  <p id="profile-error" class="error-text dialog-error"></p>
+                </div>
+
                 <div class="session-modal-actions">
                   <button id="settings-close" type="button" class="secondary">返回工作台</button>
-                  <button id="password-submit" type="submit">更新密码</button>
+                  <button id="profile-submit" type="submit">保存我的信息</button>
                 </div>
               </form>
             </section>
 
             <section id="settings-page-users" class="settings-page hidden">
-              <div class="settings-block">
-                <div class="settings-block-header">
-                  <h4>新增用户</h4>
-                  <p id="user-management-status" class="session-meta"></p>
-                </div>
-                <form id="user-create-form" class="settings-form">
-                  <label>
-                    用户名
-                    <input id="user-create-username" name="username" type="text" autocomplete="off" required>
-                  </label>
-                  <label>
-                    角色
-                    <select id="user-create-role" name="role">
-                      <option value="member">member</option>
-                      <option value="admin">admin</option>
-                    </select>
-                  </label>
-                  <label>
-                    初始密码
-                    <input id="user-create-password" name="password" type="password" minlength="8" required>
-                  </label>
-                  <div class="session-modal-actions">
-                    <button id="user-create-submit" type="submit">添加用户</button>
+              <div class="settings-block user-directory-card">
+                <div class="settings-panel-toolbar">
+                  <div>
+                    <span class="brand-kicker">User Directory</span>
+                    <h4>用户目录</h4>
+                    <p class="session-meta">管理员账号固定拥有全量权限，不可在这里编辑或删除。</p>
                   </div>
-                </form>
-              </div>
-
-              <div class="settings-block">
-                <div class="settings-block-header">
-                  <h4>现有用户</h4>
+                  <div class="settings-toolbar-actions">
+                    <p id="user-management-status" class="settings-inline-status"></p>
+                    <button id="user-create-button" type="button">新增用户</button>
+                  </div>
                 </div>
+                <label class="settings-search-shell settings-search-shell-inline">
+                  <span>搜索用户</span>
+                  <input id="user-search-input" type="search" placeholder="搜索用户名">
+                </label>
                 <div id="user-list" class="settings-user-list"></div>
-              </div>
-
-              <div class="settings-block">
-                <div class="settings-block-header">
-                  <h4>编辑用户</h4>
+                <div class="settings-pagination">
+                  <button id="user-page-prev" type="button" class="secondary">上一页</button>
+                  <span id="user-page-status" class="session-meta">第 1 页</span>
+                  <button id="user-page-next" type="button" class="secondary">下一页</button>
                 </div>
-                <form id="user-edit-form" class="settings-form">
-                  <input id="user-edit-id" name="id" type="hidden">
-                  <label>
-                    用户名
-                    <input id="user-edit-username" name="username" type="text" autocomplete="off" required>
-                  </label>
-                  <label>
-                    角色
-                    <select id="user-edit-role" name="role">
-                      <option value="member">member</option>
-                      <option value="admin">admin</option>
-                    </select>
-                  </label>
-                  <label>
-                    重置密码
-                    <input id="user-edit-password" name="password" type="password" minlength="8" placeholder="留空表示不修改">
-                  </label>
-                  <p id="user-edit-status" class="session-meta"></p>
-                  <div class="session-modal-actions">
-                    <button id="user-edit-submit" type="submit">保存用户</button>
-                  </div>
-                </form>
               </div>
             </section>
 
             <section id="settings-page-permissions" class="settings-page hidden">
               <form id="permission-form" class="settings-form">
+                <label class="settings-search-shell settings-search-shell-inline">
+                  <span>搜索用户</span>
+                  <input id="permissions-user-search" type="search" placeholder="搜索用户后选择">
+                </label>
                 <label>
                   选择用户
-                  <select id="permissions-user-select" name="userId"></select>
+                  <select id="permissions-user-select" name="userIds" multiple size="6"></select>
                 </label>
                 <p id="permission-management-status" class="session-meta"></p>
                 <div class="settings-block">
                   <div class="settings-block-header">
                     <h4>全局权限</h4>
-                    <p class="session-meta">控制该用户是否具备终端、文件和系统配置的基础能力。</p>
+                    <p class="session-meta">对左侧选中的一个或多个非管理员用户批量应用同一套权限模板。</p>
                   </div>
                   <div id="permission-grid" class="permission-grid"></div>
                 </div>
@@ -277,6 +286,24 @@
                   <button id="permission-save" type="submit">保存权限</button>
                 </div>
               </form>
+            </section>
+
+            <section id="settings-page-audit" class="settings-page hidden">
+              <div class="settings-block audit-shell-card">
+                <div class="settings-panel-toolbar">
+                  <div>
+                    <span class="brand-kicker">Audit Center</span>
+                    <h4>审计日志</h4>
+                    <p class="session-meta">展示最近的认证、会话和权限变更事件。</p>
+                  </div>
+                  <p id="audit-log-status" class="settings-inline-status"></p>
+                </div>
+                <label class="settings-search-shell settings-search-shell-inline">
+                  <span>搜索审计</span>
+                  <input id="audit-search-input" type="search" placeholder="事件、用户名、IP、目标 ID">
+                </label>
+                <div id="audit-log-list" class="audit-log-list"></div>
+              </div>
             </section>
           </div>
         </div>
@@ -301,10 +328,21 @@
           启动 Shell
           <input id="config-shell" name="shell" type="text" required>
         </label>
+        <input id="config-runtime-mode" name="runtimeMode" type="hidden" value="tooling">
         <label>
           启动后执行命令
           <textarea id="config-startup-command" name="startupCommand" rows="6" placeholder="可留空，支持多行"></textarea>
         </label>
+        <div class="startup-preset-block">
+          <div class="settings-block-header startup-preset-header">
+            <h4>推荐命令</h4>
+            <p class="session-meta">点击后自动填入多行启动命令，可继续编辑。</p>
+          </div>
+          <div class="startup-preset-list">
+            <button type="button" class="secondary startup-preset-button" data-startup-preset="blank">清空</button>
+            <button type="button" class="secondary startup-preset-button" data-startup-preset="codex-dev">Codex 开发</button>
+          </div>
+        </div>
         <div class="session-modal-actions">
           <button id="session-config-cancel" type="button" class="secondary">取消</button>
           <button id="session-config-submit" type="submit">保存</button>
@@ -312,8 +350,45 @@
       </form>
     </dialog>
 
-    <script src="/vendor/xterm.js"></script>
-    <script src="/vendor/addon-fit.js"></script>
-    <script src="/app.js"></script>
+    <dialog id="user-editor-modal" class="session-modal">
+      <form id="user-editor-form" class="session-modal-card" method="dialog">
+        <div class="session-modal-header">
+          <div>
+            <span class="brand-kicker">User Editor</span>
+            <h3 id="user-editor-title">新增用户</h3>
+          </div>
+          <button id="user-editor-cancel-top" type="button" class="secondary">关闭</button>
+        </div>
+        <input id="user-editor-id" name="id" type="hidden">
+        <input id="user-editor-mode" name="mode" type="hidden" value="create">
+        <label>
+          用户名
+          <input id="user-editor-username" name="username" type="text" autocomplete="off" required>
+        </label>
+        <label>
+          角色
+          <select id="user-editor-role" name="role">
+            <option value="member">member</option>
+            <option value="admin">admin</option>
+          </select>
+        </label>
+        <label>
+          密码
+          <input id="user-editor-password" name="password" type="password" minlength="8" placeholder="新增用户必填，编辑用户留空表示不修改">
+        </label>
+        <p id="user-editor-status" class="session-meta"></p>
+        <div class="session-modal-actions">
+          <button id="user-editor-delete" type="button" class="secondary danger">删除用户</button>
+          <div class="session-action-group">
+            <button id="user-editor-cancel" type="button" class="secondary">取消</button>
+            <button id="user-editor-submit" type="submit">保存</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+
+    <script src="vendor/xterm.js"></script>
+    <script src="vendor/addon-fit.js"></script>
+    <script src="app.js"></script>
   </body>
 </html>

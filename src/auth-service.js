@@ -84,12 +84,7 @@ class AuthService {
       throw error;
     }
 
-    if (String(nextPassword || '').length < 8) {
-      const error = new Error('New password must be at least 8 characters');
-      error.statusCode = 400;
-      error.code = 'PASSWORD_TOO_SHORT';
-      throw error;
-    }
+    validateStrongPassword(nextPassword, 'New password');
 
     if (currentPassword === nextPassword) {
       const error = new Error('New password must be different from current password');
@@ -130,12 +125,12 @@ class AuthService {
         id: record.sessionId,
         userId: record.userId,
         tokenHash: record.tokenHash,
-        createdAt: record.createdAt,
-        lastSeenAt: record.lastSeenAt,
-        expiresAt: record.expiresAt,
-        revokedAt: record.revokedAt,
-        ipAddress: record.ipAddress,
-        userAgent: record.userAgent,
+        createdAt: record.sessionCreatedAt,
+        lastSeenAt: record.sessionLastSeenAt,
+        expiresAt: record.sessionExpiresAt,
+        revokedAt: record.sessionRevokedAt,
+        ipAddress: record.sessionIpAddress,
+        userAgent: record.sessionUserAgent,
       },
       user: sanitizeUserRecord(record),
     };
@@ -154,12 +149,7 @@ class AuthService {
       throw error;
     }
 
-    if (String(nextPassword || '').length < 8) {
-      const error = new Error('Password must be at least 8 characters');
-      error.statusCode = 400;
-      error.code = 'PASSWORD_TOO_SHORT';
-      throw error;
-    }
+    validateStrongPassword(nextPassword, 'Password');
 
     const normalizedRole = normalizeRole(role);
     const now = new Date().toISOString();
@@ -168,6 +158,7 @@ class AuthService {
       const created = this.db.createUser({
         passwordHash: hashPassword(nextPassword),
         permissionsJson: stringifyPermissions(defaultPermissionsForRole(normalizedRole), normalizedRole),
+        mustChangePassword: true,
         role: normalizedRole,
         updatedAt: now,
         username: normalizedUsername,
@@ -197,6 +188,7 @@ class AuthService {
       error.code = 'USER_NOT_FOUND';
       throw error;
     }
+    assertConfigurableUser(current);
 
     const nextFields = {
       updatedAt: new Date().toISOString(),
@@ -222,13 +214,9 @@ class AuthService {
     }
 
     if (nextPassword) {
-      if (String(nextPassword).length < 8) {
-        const error = new Error('Password must be at least 8 characters');
-        error.statusCode = 400;
-        error.code = 'PASSWORD_TOO_SHORT';
-        throw error;
-      }
+      validateStrongPassword(nextPassword, 'Password');
       nextFields.passwordHash = hashPassword(nextPassword);
+      nextFields.mustChangePassword = true;
     }
 
     try {
@@ -255,6 +243,7 @@ class AuthService {
       error.code = 'USER_NOT_FOUND';
       throw error;
     }
+    assertConfigurableUser(current);
 
     const updated = this.db.updateUser(targetUserId, {
       permissionsJson: stringifyPermissions(permissions, current.role),
@@ -271,6 +260,111 @@ class AuthService {
     });
 
     return sanitizeUserRecord(updated);
+  }
+
+  deleteUser({ actorUserId, context, targetUserId }) {
+    const current = this.db.getUserById(targetUserId);
+    if (!current) {
+      const error = new Error('User not found');
+      error.statusCode = 404;
+      error.code = 'USER_NOT_FOUND';
+      throw error;
+    }
+    assertConfigurableUser(current);
+
+    if (this.db.countTerminalSessionsOwnedByUser(targetUserId) > 0) {
+      const error = new Error('User still owns terminal sessions');
+      error.statusCode = 400;
+      error.code = 'USER_DELETE_HAS_TERMINALS';
+      throw error;
+    }
+
+    this.db.deleteUser(targetUserId);
+    this.writeAuditLog({
+      userId: actorUserId,
+      context,
+      eventType: 'auth.user.deleted',
+      targetType: 'user',
+      targetId: String(targetUserId),
+      result: 'success',
+    });
+
+    return { ok: true };
+  }
+
+  updateOwnProfile({ userId, context, username, currentPassword, nextPassword }) {
+    const current = this.db.getUserById(userId);
+    if (!current) {
+      const error = new Error('User not found');
+      error.statusCode = 404;
+      error.code = 'USER_NOT_FOUND';
+      throw error;
+    }
+
+    const nextFields = {
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (username !== undefined) {
+      const normalizedUsername = String(username || '').trim();
+      if (!normalizedUsername) {
+        const error = new Error('Username is required');
+        error.statusCode = 400;
+        error.code = 'USER_USERNAME_REQUIRED';
+        throw error;
+      }
+      nextFields.username = normalizedUsername;
+    }
+
+    const wantsPasswordChange = Boolean(current.mustChangePassword) || currentPassword || nextPassword;
+    if (wantsPasswordChange) {
+      if (!verifyPassword(current.passwordHash, currentPassword || '')) {
+        const error = new Error('Current password is incorrect');
+        error.statusCode = 401;
+        error.code = 'CURRENT_PASSWORD_INVALID';
+        throw error;
+      }
+      validateStrongPassword(nextPassword, 'New password');
+      if (currentPassword === nextPassword) {
+        const error = new Error('New password must be different from current password');
+        error.statusCode = 400;
+        error.code = 'PASSWORD_UNCHANGED';
+        throw error;
+      }
+      nextFields.passwordHash = hashPassword(nextPassword);
+      nextFields.mustChangePassword = false;
+    }
+
+    try {
+      const updated = this.db.updateUser(userId, nextFields);
+      this.writeAuditLog({
+        userId,
+        context,
+        eventType: 'auth.profile.updated',
+        targetType: 'user',
+        targetId: String(userId),
+        result: 'success',
+      });
+      return sanitizeUserRecord(updated);
+    } catch (error) {
+      throw normalizeUserWriteError(error);
+    }
+  }
+
+  listAuditLogs({ limit = 200 } = {}) {
+    return this.db.listAuditLogs(limit).map((record) => ({
+      createdAt: record.createdAt,
+      eventType: record.eventType,
+      id: record.id,
+      ipAddress: record.ipAddress,
+      metadata: parseMetadataJson(record.metadataJson),
+      result: record.result,
+      targetId: record.targetId,
+      targetType: record.targetType,
+      userAgent: record.userAgent,
+      userId: record.userId,
+      username: record.username || '',
+    }));
   }
 
   createAttachToken({ userId, terminalSessionId, context }) {
@@ -352,6 +446,33 @@ function normalizeRole(role) {
   return normalizedRole;
 }
 
+function assertConfigurableUser(user) {
+  if (user.role !== 'admin') {
+    return;
+  }
+
+  const error = new Error('Admin user cannot be changed in user management');
+  error.statusCode = 400;
+  error.code = 'ADMIN_IMMUTABLE';
+  throw error;
+}
+
+function validateStrongPassword(password, label = 'Password') {
+  const value = String(password || '');
+  if (value.length < 8) {
+    const error = new Error(`${label} must be at least 8 characters`);
+    error.statusCode = 400;
+    error.code = 'PASSWORD_TOO_SHORT';
+    throw error;
+  }
+  if (!/[A-Za-z]/.test(value) || !/\d/.test(value) || !/[^A-Za-z0-9]/.test(value)) {
+    const error = new Error(`${label} must include letters, numbers, and special characters`);
+    error.statusCode = 400;
+    error.code = 'PASSWORD_TOO_WEAK';
+    throw error;
+  }
+}
+
 function normalizeUserWriteError(error) {
   if (String(error?.message || '').includes('UNIQUE constraint failed: users.username')) {
     const conflict = new Error('Username already exists');
@@ -361,6 +482,17 @@ function normalizeUserWriteError(error) {
   }
 
   return error;
+}
+
+function parseMetadataJson(rawValue) {
+  if (!rawValue) {
+    return {};
+  }
+  try {
+    return JSON.parse(rawValue);
+  } catch (error) {
+    return {};
+  }
 }
 
 module.exports = {

@@ -1,1 +1,0 @@
-unsetopt GLOBAL_RCS

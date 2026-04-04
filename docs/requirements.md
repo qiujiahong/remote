@@ -234,6 +234,13 @@
 - [editor_proxy_workspace_sandbox_and_system_config_20260404_070338.md](./achieved_tasks/editor_proxy_workspace_sandbox_and_system_config_20260404_070338.md)
 - [workspace_visual_refresh_and_shell_boundary_20260404_075135.md](./achieved_tasks/workspace_visual_refresh_and_shell_boundary_20260404_075135.md)
 - [terminal_acl_and_history_fix_20260404_082900.md](./achieved_tasks/terminal_acl_and_history_fix_20260404_082900.md)
+- [runtime_prefix_user_profile_and_shell_ux_20260404_085200.md](./achieved_tasks/runtime_prefix_user_profile_and_shell_ux_20260404_085200.md)
+- [terminal_special_key_and_completion_hardening_20260404_095606.md](./achieved_tasks/terminal_special_key_and_completion_hardening_20260404_095606.md)
+- [session_runtime_mode_and_sidebar_refinement_20260404_103500.md](./achieved_tasks/session_runtime_mode_and_sidebar_refinement_20260404_103500.md)
+- [terminal_ux_admin_console_and_audit_refresh_20260404_105801.md](./achieved_tasks/terminal_ux_admin_console_and_audit_refresh_20260404_105801.md)
+- [session_list_user_modal_and_permission_refinement_20260404_112805.md](./achieved_tasks/session_list_user_modal_and_permission_refinement_20260404_112805.md)
+- [skill_delivery_advice_20260404_115742.md](./achieved_tasks/skill_delivery_advice_20260404_115742.md)
+- [file_mode_session_root_alignment_20260404_122013.md](./achieved_tasks/file_mode_session_root_alignment_20260404_122013.md)
 
 ### 8.3 当前阶段进度
 
@@ -243,6 +250,13 @@
 - `TASK-015` 已补齐系统配置、多用户与权限配置、工作目录沙箱，以及同端口免二次密码的 `code-server` 代理；终端模式现已收敛为纯终端视图
 - `TASK-016` 已完成工作台视觉收口、品牌 Logo、全屏系统配置中心与工作目录边界修复；`cd ..` 超出根目录时会被立即拒绝并回到工作目录根
 - `TASK-017` 已补齐终端级共享 ACL、终端删除关联授权清理，以及受限 shell 的方向键历史绑定
+- `TASK-018` 已补齐 `/remote/` 基础路径、首次改密、用户管理限制、工作目录自动创建、Codex 推荐命令模板和四平台发布脚本
+- `TASK-019` 已补齐终端上下键回调与 Tab 补全硬化；浏览器侧方向键不再回显 `^[[A`，zsh 沙箱环境显式加载 `complist` 并绑定补全键位
+- `TASK-020` 已补齐终端运行模式环境判定、旧会话重开提示，以及紧凑终端列表的搜索、拖拽排序、状态灯和右键操作
+- `TASK-021` 已补齐终端名称唯一性治理、系统配置中的用户目录/审计日志页重构，以及终端方向键和光标移动的原生输入链路收口
+- `TASK-022` 已补齐固定开发工具兼容终端环境、会话前置排序、分页用户目录弹窗管理、权限搜索与一键授权，以及 `favicon` 和系统配置导航收口
+- `TASK-023` 已沉淀 `small-project-delivery` 的复盘建议与类似项目开发建议，供后续方法论收口和新项目开局复用
+- `TASK-024` 已修复终端模式切到文件模式时的会话工作目录对齐，文件模式现在会默认回到当前对应会话的工作目录根
 - 当前活动任务扩展为 `TASK-008` 到 `TASK-011`，覆盖跨平台验证、现状差距分析、验证矩阵整理和文档收口
 - `TASK-008` 仍阻塞于 Linux / WSL 实机环境缺失，`TASK-009` 到 `TASK-011` 用于先完成分析与交付准备
 

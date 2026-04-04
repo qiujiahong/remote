@@ -22,6 +22,23 @@ class TerminalSessionManager {
   }
 
   listSessions(userId) {
+    const viewer = this.db.getUserById?.(userId);
+    if (viewer?.role === 'admin') {
+      return this.db.listAllTerminalSessions()
+        .map((session) => {
+          const reconciled = this.reconcileSessionState(session);
+          return {
+            ...reconciled,
+            access: {
+              isOwner: session.ownerUserId === userId,
+              shared: session.ownerUserId !== userId,
+              permissions: fullTerminalAccessPermissions(),
+            },
+          };
+        })
+        .sort(compareSessionsByCreatedAtDesc);
+    }
+
     const sessions = [];
     const ownedSessions = this.db.listTerminalSessionsForUser(userId);
     const ownedSessionIds = new Set();
@@ -171,7 +188,7 @@ class TerminalSessionManager {
     return this.listSessionsForPermissionConfig(targetUserId);
   }
 
-  createSession({ userId, displayName, cwd, shell, startupCommand, context }) {
+  createSession({ userId, displayName, cwd, shell, runtimeMode, startupCommand, context }) {
     if (!this.tmuxAdapter.isAvailable()) {
       const error = new Error('tmux is not available');
       error.statusCode = 503;
@@ -189,22 +206,30 @@ class TerminalSessionManager {
 
     const resolvedCwd = resolveExistingDirectory(cwd || this.config.defaultWorkdir, this.config.defaultWorkdir);
     const resolvedShell = shell || this.config.defaultShell;
+    const resolvedRuntimeMode = normalizeRuntimeMode(runtimeMode);
+    const nextDisplayName = normalizeSessionDisplayName(displayName || path.basename(resolvedCwd) || 'terminal');
+    this.assertUniqueDisplayName(userId, nextDisplayName);
     const id = createId();
     const tmuxSessionName = `rda-${id}`;
     const now = new Date().toISOString();
 
-    this.db.createTerminalSession({
-      id,
-      ownerUserId: userId,
-      displayName: displayName || path.basename(resolvedCwd) || 'terminal',
-      status: 'CREATING',
-      cwd: resolvedCwd,
-      shell: resolvedShell,
-      startupCommand: String(startupCommand || ''),
-      platform: os.platform(),
-      tmuxSessionName,
-      createdAt: now,
-    });
+    try {
+      this.db.createTerminalSession({
+        id,
+        ownerUserId: userId,
+        displayName: nextDisplayName,
+        status: 'CREATING',
+        cwd: resolvedCwd,
+        shell: resolvedShell,
+        runtimeMode: resolvedRuntimeMode,
+        startupCommand: String(startupCommand || ''),
+        platform: os.platform(),
+        tmuxSessionName,
+        createdAt: now,
+      });
+    } catch (error) {
+      throw normalizeTerminalSessionWriteError(error);
+    }
 
     try {
       this.startTerminalProcess(this.db.getTerminalSessionById(id));
@@ -217,7 +242,9 @@ class TerminalSessionManager {
         result: 'success',
         metadata: {
           cwd: resolvedCwd,
+          displayName: nextDisplayName,
           shell: resolvedShell,
+          runtimeMode: resolvedRuntimeMode,
           startupCommand: String(startupCommand || ''),
         },
       });
@@ -234,7 +261,7 @@ class TerminalSessionManager {
     return this.db.getTerminalSessionById(id);
   }
 
-  updateSessionConfig({ userId, sessionId, displayName, cwd, shell, startupCommand, context }) {
+  updateSessionConfig({ userId, sessionId, displayName, cwd, shell, runtimeMode, startupCommand, context }) {
     const session = this.reconcileSessionState(this.assertSessionPermission(userId, sessionId, 'terminal.configure'));
     if (session.status === 'RUNNING') {
       const error = new Error('Please detach from the terminal before editing its config');
@@ -245,15 +272,22 @@ class TerminalSessionManager {
 
     const resolvedCwd = resolveExistingDirectory(cwd || session.cwd || this.config.defaultWorkdir, this.config.defaultWorkdir);
     const resolvedShell = shell || session.shell || this.config.defaultShell;
-    const nextDisplayName = displayName || path.basename(resolvedCwd) || session.displayName || 'terminal';
+    const resolvedRuntimeMode = normalizeRuntimeMode(runtimeMode || session.runtimeMode);
+    const nextDisplayName = normalizeSessionDisplayName(displayName || path.basename(resolvedCwd) || session.displayName || 'terminal');
     const nextStartupCommand = String(startupCommand || '');
+    this.assertUniqueDisplayName(session.ownerUserId, nextDisplayName, session.id);
 
-    this.db.updateTerminalSessionState(session.id, {
-      displayName: nextDisplayName,
-      cwd: resolvedCwd,
-      shell: resolvedShell,
-      startupCommand: nextStartupCommand,
-    });
+    try {
+      this.db.updateTerminalSessionState(session.id, {
+        displayName: nextDisplayName,
+        cwd: resolvedCwd,
+        shell: resolvedShell,
+        runtimeMode: resolvedRuntimeMode,
+        startupCommand: nextStartupCommand,
+      });
+    } catch (error) {
+      throw normalizeTerminalSessionWriteError(error);
+    }
 
     this.authService.writeAuditLog({
       userId,
@@ -265,6 +299,7 @@ class TerminalSessionManager {
       metadata: {
         cwd: resolvedCwd,
         shell: resolvedShell,
+        runtimeMode: resolvedRuntimeMode,
         startupCommand: nextStartupCommand,
       },
     });
@@ -471,6 +506,18 @@ class TerminalSessionManager {
       throw error;
     }
 
+    const viewer = this.db.getUserById?.(userId);
+    if (viewer?.role === 'admin') {
+      return {
+        session,
+        access: {
+          isOwner: session.ownerUserId === userId,
+          shared: session.ownerUserId !== userId,
+          permissions: fullTerminalAccessPermissions(),
+        },
+      };
+    }
+
     if (session.ownerUserId === userId) {
       return {
         session,
@@ -600,6 +647,7 @@ class TerminalSessionManager {
       config: this.config,
       sessionId: session.id,
       shellPath: session.shell,
+      runtimeMode: session.runtimeMode,
       workspaceRoot: session.cwd,
     });
 
@@ -641,13 +689,43 @@ class TerminalSessionManager {
       workspaceRoot: session.cwd,
     });
   }
+
+  assertUniqueDisplayName(userId, displayName, excludeSessionId = null) {
+    const conflict = this.db.getTerminalSessionByOwnerAndName?.(userId, displayName, excludeSessionId);
+    if (!conflict) {
+      return;
+    }
+
+    const error = new Error('终端名称已存在');
+    error.statusCode = 409;
+    error.code = 'TERMINAL_NAME_CONFLICT';
+    throw error;
+  }
 }
 
 function resolveExistingDirectory(candidate, fallback) {
-  if (candidate && fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
-    return candidate;
+  const target = path.resolve(candidate || fallback);
+  try {
+    if (!fs.existsSync(target)) {
+      fs.mkdirSync(target, { recursive: true });
+    }
+    if (fs.statSync(target).isDirectory()) {
+      return target;
+    }
+    const directoryError = new Error(`Working directory is not a directory: ${target}`);
+    directoryError.statusCode = 400;
+    directoryError.code = 'WORKDIR_NOT_DIRECTORY';
+    throw directoryError;
+  } catch (error) {
+    if (error.code === 'WORKDIR_NOT_DIRECTORY') {
+      throw error;
+    }
+    const mkdirError = new Error(`Working directory could not be created: ${target}`);
+    mkdirError.statusCode = 400;
+    mkdirError.code = 'WORKDIR_CREATE_FAILED';
+    throw mkdirError;
   }
-  return fallback;
+  return path.resolve(fallback);
 }
 
 function hasAnyTerminalAccess(permissions) {
@@ -656,6 +734,26 @@ function hasAnyTerminalAccess(permissions) {
 
 function compareSessionsByCreatedAtDesc(left, right) {
   return Date.parse(right.createdAt || 0) - Date.parse(left.createdAt || 0);
+}
+
+function normalizeRuntimeMode(runtimeMode) {
+  return 'tooling';
+}
+
+function normalizeSessionDisplayName(displayName) {
+  return String(displayName || '').trim() || 'terminal';
+}
+
+function normalizeTerminalSessionWriteError(error) {
+  if (String(error?.message || '').includes('idx_terminal_sessions_owner_display_name_nocase')
+    || String(error?.message || '').includes('UNIQUE constraint failed: terminal_sessions.owner_user_id, terminal_sessions.display_name')) {
+    const conflict = new Error('终端名称已存在');
+    conflict.statusCode = 409;
+    conflict.code = 'TERMINAL_NAME_CONFLICT';
+    return conflict;
+  }
+
+  return error;
 }
 
 module.exports = {

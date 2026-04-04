@@ -1,12 +1,14 @@
 const { WebSocketServer } = require('ws');
-const { parseCookies } = require('./http-utils');
+const { parseCookies, stripBasePath } = require('./http-utils');
 const { hasPermission } = require('./permissions');
 
 function createTerminalGateway({ server, authService, sessionManager, config, logger }) {
   const wss = new WebSocketServer({ noServer: true });
 
   server.on('upgrade', (req, socket, head) => {
-    if (!req.url || !req.url.startsWith('/ws/terminal')) {
+    const url = safeParseUrl(req.url, req.headers.host || '');
+    const normalizedPath = url ? stripBasePath(url.pathname, config.basePath) : null;
+    if (normalizedPath !== '/ws/terminal') {
       return;
     }
 
@@ -14,6 +16,11 @@ function createTerminalGateway({ server, authService, sessionManager, config, lo
     const auth = authService.authenticateRequest(cookies[config.cookieName]);
     if (!auth) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    if (auth.user.mustChangePassword) {
+      socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
       socket.destroy();
       return;
     }
@@ -165,6 +172,14 @@ function createTerminalGateway({ server, authService, sessionManager, config, lo
       bridge?.close();
     });
   });
+}
+
+function safeParseUrl(rawUrl, host) {
+  try {
+    return new URL(rawUrl, `http://${host || '127.0.0.1'}`);
+  } catch (error) {
+    return null;
+  }
 }
 
 function requestContextFromUpgrade(req) {

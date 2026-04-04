@@ -174,8 +174,32 @@ function normalizeClientPath(urlPath) {
   return urlPath === '/' ? '/index.html' : urlPath;
 }
 
+function joinBasePath(basePath, targetPath = '') {
+  const normalizedBase = String(basePath || '').replace(/\/+$/, '');
+  const normalizedTarget = targetPath.startsWith('/') ? targetPath : `/${targetPath}`;
+  return normalizedBase ? `${normalizedBase}${normalizedTarget}` : normalizedTarget;
+}
+
+function stripBasePath(pathname, basePath) {
+  const normalizedBase = String(basePath || '').replace(/\/+$/, '');
+  if (!normalizedBase) {
+    return pathname;
+  }
+
+  if (pathname === normalizedBase) {
+    return '/';
+  }
+
+  if (pathname.startsWith(`${normalizedBase}/`)) {
+    return pathname.slice(normalizedBase.length) || '/';
+  }
+
+  return null;
+}
+
 module.exports = {
   getRequestContext,
+  joinBasePath,
   normalizeClientPath,
   parseCookies,
   readRequestBody,
@@ -186,5 +210,6 @@ module.exports = {
   sendNotFound,
   serializeCookie,
   serveStaticFile,
+  stripBasePath,
   setCookie,
 };

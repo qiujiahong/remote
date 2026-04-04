@@ -1,0 +1,48 @@
+{
+  "slug": "skill-advice-20260404",
+  "title": "small-project-delivery \u4f18\u5316\u5efa\u8bae",
+  "goal": "\u603b\u7ed3\u5f53\u524d\u4ed3\u5e93\u5f00\u53d1\u8f68\u8ff9\u4e2d small-project-delivery \u7684\u53ef\u4f18\u5316\u70b9\uff0c\u5e76\u7ed9\u51fa\u7c7b\u4f3c\u9879\u76ee\u7684\u672a\u6765\u5f00\u53d1\u5efa\u8bae",
+  "mode": "auto",
+  "status": "completed",
+  "current_phase": "handoff",
+  "created_at": "2026-04-04T03:58:20.866060+00:00",
+  "updated_at": "2026-04-04T04:03:00+00:00",
+  "scope_paths": [
+    "advice-20260404.md",
+    "docs/achieved_tasks/skill_delivery_advice_20260404_115742.md"
+  ],
+  "acceptance_checks": [
+    {
+      "name": "\u751f\u6210 advice-20260404.md\uff0c\u603b\u7ed3 skill small-project-delivery \u7684\u4f18\u5316\u5efa\u8bae\u3002",
+      "status": "passed"
+    },
+    {
+      "name": "\u751f\u6210\u5bf9\u672a\u6765\u7c7b\u4f3c\u9879\u76ee\u7684\u53ef\u6267\u884c\u5efa\u8bae\uff0c\u5185\u5bb9\u57fa\u4e8e\u672c\u4ed3\u5e93\u5b9e\u9645\u5f00\u53d1\u8f68\u8ff9\u3002",
+      "status": "passed"
+    }
+  ],
+  "phases": [
+    {
+      "name": "brief",
+      "status": "completed"
+    },
+    {
+      "name": "build",
+      "status": "completed"
+    },
+    {
+      "name": "verify",
+      "status": "completed"
+    },
+    {
+      "name": "handoff",
+      "status": "completed"
+    }
+  ],
+  "last_checkpoint": {
+    "at": "2026-04-04T04:03:00+00:00",
+    "phase": "handoff",
+    "summary": "\u5df2\u5b8c\u6210 advice \u6587\u6863\u3001\u4ed3\u5e93\u4efb\u52a1\u5f52\u6863\u548c\u8f7b\u91cf session pack \u6536\u53e3\u3002",
+    "next_step": "\u5982\u9700\u628a\u5efa\u8bae\u771f\u6b63\u843d\u5730\uff0c\u53ef\u628a\u672c\u6587\u6863\u8f6c\u5316\u4e3a skill \u6539\u9020\u4efb\u52a1\u3002"
+  }
+}

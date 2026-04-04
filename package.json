@@ -10,6 +10,11 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "doctor": "node scripts/doctor.js",
+    "build:release": "sh scripts/build_release_matrix.sh",
+    "build:release:mac-intel": "sh scripts/build_release_matrix.sh darwin-x64",
+    "build:release:mac-arm": "sh scripts/build_release_matrix.sh darwin-arm64",
+    "build:release:linux-x64": "sh scripts/build_release_matrix.sh linux-x64",
+    "build:release:linux-arm64": "sh scripts/build_release_matrix.sh linux-arm64",
     "deploy:mac": "sh scripts/install_macos_service.sh",
     "undeploy:mac": "sh scripts/uninstall_macos_service.sh",
     "test": "node --test"

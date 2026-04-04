@@ -33,6 +33,7 @@ function createConfig() {
     tmuxSocketPath: path.resolve(process.env.RDA_TMUX_SOCKET_PATH || path.join(runtimeDir, 'tmux.sock')),
     host: process.env.HOST || process.env.RDA_HOST || '127.0.0.1',
     port: readNumber(process.env.PORT || process.env.RDA_PORT, 3000),
+    basePath: normalizeBasePath(process.env.RDA_BASE_PATH || '/remote'),
     cookieName,
     sessionTtlMs: readNumber(process.env.RDA_SESSION_TTL_MS, 24 * 60 * 60 * 1000),
     attachTokenTtlMs: readNumber(process.env.RDA_ATTACH_TOKEN_TTL_MS, 60 * 1000),
@@ -53,6 +54,16 @@ function createConfig() {
 
   fs.mkdirSync(config.runtimeDir, { recursive: true });
   return config;
+}
+
+function normalizeBasePath(value) {
+  const raw = String(value || '').trim();
+  if (!raw || raw === '/') {
+    return '';
+  }
+
+  const withLeadingSlash = raw.startsWith('/') ? raw : `/${raw}`;
+  return withLeadingSlash.replace(/\/+$/, '');
 }
 
 function resolveCommandPath(command) {

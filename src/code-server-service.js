@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
+const { joinBasePath } = require('./http-utils');
 const { resolveWorkspacePath, resolveWorkspaceRoot } = require('./workspace-paths');
 
 class CodeServerService {
@@ -25,7 +26,7 @@ class CodeServerService {
       available: true,
       bindHost: this.config.codeServerBindHost,
       publicHost: this.config.codeServerPublicHost || null,
-      proxyPathPrefix: '/ide',
+      proxyPathPrefix: joinBasePath(this.config.basePath, '/ide'),
     };
   }
 
@@ -77,6 +78,7 @@ class CodeServerService {
       available: true,
       reused,
       url: buildEditorUrl({
+        basePath: this.config.basePath,
         sessionId,
       }),
     };
@@ -139,7 +141,7 @@ class CodeServerService {
       '--disable-telemetry',
       '--disable-update-check',
       '--abs-proxy-base-path',
-      `/ide/${sessionId}`,
+      joinBasePath(this.config.basePath, `/ide/${sessionId}`),
       '--user-data-dir',
       path.join(runtimeDir, 'user-data'),
       '--extensions-dir',
@@ -263,8 +265,8 @@ class CodeServerService {
   }
 }
 
-function buildEditorUrl({ sessionId }) {
-  return `/ide/${sessionId}/`;
+function buildEditorUrl({ basePath, sessionId }) {
+  return joinBasePath(basePath, `/ide/${sessionId}/`);
 }
 
 function buildCodeServerEnv() {

@@ -3,3 +3,7 @@ node_modules/
 .DS_Store
 npm-debug.log*
 
+.rda-session-internal/
+~
+.runtime
+.rda-session-internal

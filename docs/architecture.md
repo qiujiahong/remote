@@ -297,6 +297,13 @@
 | `TASK-015` | 同端口编辑器代理、工作目录沙箱与系统配置收口 | 已归档 | code-server Proxy, Workspace Sandbox, System Settings | [editor_proxy_workspace_sandbox_and_system_config_20260404_070338.md](./achieved_tasks/editor_proxy_workspace_sandbox_and_system_config_20260404_070338.md) |
 | `TASK-016` | 工作台视觉收口与 shell 工作目录边界修复 | 已归档 | Web App, Workspace Sandbox | [workspace_visual_refresh_and_shell_boundary_20260404_075135.md](./achieved_tasks/workspace_visual_refresh_and_shell_boundary_20260404_075135.md) |
 | `TASK-017` | 终端级 ACL 与命令历史修复 | 已归档 | Auth ACL, Session Manager, Workspace Sandbox, Web App | [terminal_acl_and_history_fix_20260404_082900.md](./achieved_tasks/terminal_acl_and_history_fix_20260404_082900.md) |
+| `TASK-018` | 运行时前缀、用户资料与终端交互增强 | 已归档 | Runtime Routing, Auth Service, Workspace Sandbox, Web App, Packaging | [runtime_prefix_user_profile_and_shell_ux_20260404_085200.md](./achieved_tasks/runtime_prefix_user_profile_and_shell_ux_20260404_085200.md) |
+| `TASK-019` | 终端特殊键链路与补全硬化 | 已归档 | Web App, WebSocket Gateway, Session Manager, Workspace Sandbox | [terminal_special_key_and_completion_hardening_20260404_095606.md](./achieved_tasks/terminal_special_key_and_completion_hardening_20260404_095606.md) |
+| `TASK-020` | 终端运行模式收口与会话列表精简 | 已归档 | Web App, Session Manager, Workspace Sandbox, Runtime API | [session_runtime_mode_and_sidebar_refinement_20260404_103500.md](./achieved_tasks/session_runtime_mode_and_sidebar_refinement_20260404_103500.md) |
+| `TASK-021` | 终端交互收口与系统配置管理页重构 | 已归档 | Web App, Session Manager, Audit API, Auth Service | [terminal_ux_admin_console_and_audit_refresh_20260404_105801.md](./achieved_tasks/terminal_ux_admin_console_and_audit_refresh_20260404_105801.md) |
+| `TASK-022` | 会话列表排序与系统配置交互收口 | 已归档 | Web App, Session Manager, Auth Service, Runtime Routing | [session_list_user_modal_and_permission_refinement_20260404_112805.md](./achieved_tasks/session_list_user_modal_and_permission_refinement_20260404_112805.md) |
+| `TASK-023` | small-project-delivery 复盘与建议沉淀 | 已归档 | Delivery Method, Documentation Handoff | [skill_delivery_advice_20260404_115742.md](./achieved_tasks/skill_delivery_advice_20260404_115742.md) |
+| `TASK-024` | 文件模式会话工作目录对齐修复 | 已归档 | Web App, File Mode, Session Binding | [file_mode_session_root_alignment_20260404_122013.md](./achieved_tasks/file_mode_session_root_alignment_20260404_122013.md) |
 
 ## 13. 当前阶段范围
 
@@ -320,6 +327,12 @@
 - 当前实现已补齐系统配置、多用户与权限配置，以及工作目录沙箱
 - 当前工作台已收口为“终端主舞台 + 独立文件模式 + 全屏系统配置中心”，并补齐品牌标识与系统介绍页
 - 当前实现已补齐终端级共享 ACL，支持按用户配置可访问终端及其终端/文件明细权限；受限 shell 也已恢复上键历史能力
+- 当前实现已补齐 `/remote/` 基础路径、首次改密、工作目录自动创建、Codex 推荐命令模板和四平台发布打包脚本
+- 当前实现已完成终端特殊键链路硬化；浏览器侧上下键不再在普通 shell 中回显 `^[[A`，zsh 受限 shell 显式加载 `complist` 并绑定 `Tab` / `Shift-Tab`
+- 当前实现已补齐终端列表搜索、拖拽排序、状态灯和右键操作
+- 当前实现已收口为固定开发工具兼容终端环境，并补齐会话前置排序、分页用户目录弹窗、权限页用户搜索与一键终端授权
+- 当前仓库已补充 `small-project-delivery` 复盘建议文档，用于指导后续类似项目在 scope 升级时从轻量会话包切换到正式任务与验证体系
+- 当前文件模式已修复会话对齐行为，用户从终端模式切入文件模式时会回到对应会话的工作目录根
 - 当前 macOS 实现已修复 `cd ..` 越过工作目录根后导致真实 cwd 失效的问题
 - 当前工作阶段已从核心实现切换为分析、验证与交付收口
 - Linux / WSL 的实机部署验证仍待完成，验证矩阵和文档收口作为并行工作推进
