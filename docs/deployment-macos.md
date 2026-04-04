@@ -35,6 +35,7 @@ npm run deploy:prd
 - 生成 `launchd` plist
 - 复制到 `~/Library/LaunchAgents/com.remote.devassistant.plist`
 - 通过 `launchctl` 注册并拉起服务
+- 显式注入 UTF-8 locale，避免 `launchd` 默认缺少 `LANG/LC_*` 时导致新建终端中文乱码
 
 ## 4. 验证
 

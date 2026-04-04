@@ -15,7 +15,8 @@ class TmuxAdapter {
 
   createSession({ sessionName, cwd, shell, startupCommand, environment = {}, command }) {
     const args = ['new-session', '-d', '-s', sessionName, '-c', cwd];
-    for (const [key, value] of Object.entries(environment)) {
+    const sessionEnvironment = buildTerminalLocaleEnvironment(environment, this.config);
+    for (const [key, value] of Object.entries(sessionEnvironment)) {
       args.push('-e', `${key}=${String(value)}`);
     }
     args.push(command || shell);
@@ -58,12 +59,10 @@ class TmuxAdapter {
       cols: Math.max(40, cols || 120),
       rows: Math.max(10, rows || 30),
       cwd: os.homedir(),
-      env: {
+      env: buildTerminalLocaleEnvironment({
         ...process.env,
         TERM: 'xterm-256color',
-        LANG: process.env.LANG || 'en_US.UTF-8',
-        LC_ALL: process.env.LC_ALL || '',
-      },
+      }, this.config),
     });
 
     term.onData((data) => {
@@ -144,6 +143,24 @@ class TmuxAdapter {
   }
 }
 
+function buildTerminalLocaleEnvironment(environment = {}, config = {}) {
+  const env = {
+    ...environment,
+  };
+  const explicitLocale = String(config?.terminalLocale || '').trim();
+  const locale = explicitLocale || String(env.LC_CTYPE || env.LANG || 'en_US.UTF-8').trim() || 'en_US.UTF-8';
+  if (!env.LANG || explicitLocale) {
+    env.LANG = locale;
+  }
+  if (!env.LC_CTYPE || explicitLocale) {
+    env.LC_CTYPE = locale;
+  }
+  if (Object.prototype.hasOwnProperty.call(env, 'LC_ALL') && !env.LC_ALL) {
+    delete env.LC_ALL;
+  }
+  return env;
+}
+
 function mapSpecialKey(data) {
   const mapping = new Map([
     ['\r', 'Enter'],
@@ -166,4 +183,5 @@ function mapSpecialKey(data) {
 
 module.exports = {
   TmuxAdapter,
+  buildTerminalLocaleEnvironment,
 };

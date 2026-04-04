@@ -2,7 +2,16 @@ const { DatabaseSync } = require('node:sqlite');
 const fs = require('node:fs');
 const path = require('node:path');
 const { hashPassword } = require('./security');
-const { BUILTIN_ROLES, defaultPermissionsForRole, stringifyPermissions } = require('./permissions');
+const {
+  BUILTIN_ROLES,
+  defaultPermissionsForRole,
+  parsePermissionsJson,
+  parseRoleKeysJson,
+  PERMISSION_KEYS,
+  pickPrimaryRole,
+  stringifyPermissions,
+  stringifyRoleKeys,
+} = require('./permissions');
 
 class AppDatabase {
   constructor(config, logger) {
@@ -94,6 +103,17 @@ class AppDatabase {
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       );
 
+      CREATE TABLE IF NOT EXISTS terminal_service_proxies (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        terminal_session_id TEXT NOT NULL,
+        proxy_path TEXT NOT NULL,
+        proxy_port INTEGER NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (terminal_session_id) REFERENCES terminal_sessions(id) ON DELETE CASCADE
+      );
+
       CREATE TABLE IF NOT EXISTS audit_logs (
         id TEXT PRIMARY KEY,
         user_id INTEGER,
@@ -119,8 +139,12 @@ class AppDatabase {
     this.ensureRoleColumns();
     this.ensureRoleIndexes();
     this.ensureBuiltinRoles();
+    this.ensureUserRoleAssignments();
     this.ensureUserRoleRecords();
+    this.synchronizeUserRoleAssignments();
     this.ensureTerminalSessionColumns();
+    this.ensureTerminalServiceProxyIndexes();
+    this.migrateLegacyTerminalServiceProxies();
     this.normalizeTerminalSessionDisplayNames();
     this.ensureTerminalSessionNameUniqueness();
 
@@ -159,6 +183,52 @@ class AppDatabase {
       ON terminal_sessions (proxy_path COLLATE NOCASE)
       WHERE proxy_path IS NOT NULL AND proxy_path != ''
     `);
+  }
+
+  ensureTerminalServiceProxyIndexes() {
+    this.db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_terminal_service_proxies_path_nocase
+      ON terminal_service_proxies (proxy_path COLLATE NOCASE)
+    `);
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_terminal_service_proxies_session_sort
+      ON terminal_service_proxies (terminal_session_id, sort_order ASC, id ASC)
+    `);
+  }
+
+  migrateLegacyTerminalServiceProxies() {
+    const legacyRows = this.db.prepare(`
+      SELECT
+        id AS sessionId,
+        proxy_path AS proxyPath,
+        proxy_port AS proxyPort,
+        created_at AS createdAt
+      FROM terminal_sessions
+      WHERE proxy_path IS NOT NULL
+        AND proxy_path != ''
+        AND proxy_port IS NOT NULL
+      ORDER BY created_at ASC
+    `).all();
+
+    const insert = this.db.prepare(`
+      INSERT OR IGNORE INTO terminal_service_proxies (
+        terminal_session_id, proxy_path, proxy_port, sort_order, created_at, updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?)
+    `);
+    const hasRows = this.db.prepare(`
+      SELECT COUNT(*) AS count
+      FROM terminal_service_proxies
+      WHERE terminal_session_id = ?
+    `);
+
+    for (const row of legacyRows) {
+      if (Number(hasRows.get(row.sessionId)?.count || 0) > 0) {
+        continue;
+      }
+      const timestamp = row.createdAt || new Date().toISOString();
+      insert.run(row.sessionId, row.proxyPath, row.proxyPort, 0, timestamp, timestamp);
+    }
   }
 
   ensureTerminalSessionNameUniqueness() {
@@ -231,6 +301,34 @@ class AppDatabase {
         ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0
       `);
     }
+    if (!names.has('role_keys_json')) {
+      this.db.exec(`
+        ALTER TABLE users
+        ADD COLUMN role_keys_json TEXT NOT NULL DEFAULT '[]'
+      `);
+    }
+  }
+
+  ensureUserRoleAssignments() {
+    const rows = this.db.prepare(`
+      SELECT
+        id,
+        role,
+        role_keys_json AS roleKeysJson
+      FROM users
+      ORDER BY id ASC
+    `).all();
+
+    const update = this.db.prepare(`
+      UPDATE users
+      SET role_keys_json = ?
+      WHERE id = ?
+    `);
+
+    for (const row of rows) {
+      const roleKeys = parseRoleKeysJson(row.roleKeysJson, row.role || 'member');
+      update.run(stringifyRoleKeys(roleKeys, row.role || 'member'), row.id);
+    }
   }
 
   ensureRoleColumns() {
@@ -296,31 +394,47 @@ class AppDatabase {
   }
 
   ensureUserRoleRecords() {
-    const rows = this.db.prepare(`
-      SELECT role, permissions_json AS permissionsJson
-      FROM users
-      WHERE role IS NOT NULL AND role != ''
-      ORDER BY id ASC
-    `).all();
+    const rows = this.listUsers();
 
     const seen = new Set();
     for (const row of rows) {
-      const roleKey = normalizeRoleKey(row.role);
-      if (seen.has(roleKey) || this.getRoleByKey(roleKey)) {
+      for (const roleKey of parseRoleKeysJson(row.roleKeysJson, row.role || 'member')) {
+        if (seen.has(roleKey) || this.getRoleByKey(roleKey)) {
+          seen.add(roleKey);
+          continue;
+        }
         seen.add(roleKey);
-        continue;
+        const now = new Date().toISOString();
+        this.db.prepare(`
+          INSERT INTO roles (key, label, permissions_json, is_system_role, created_at, updated_at)
+          VALUES (?, ?, ?, 0, ?, ?)
+        `).run(
+          roleKey,
+          legacyRoleLabel(roleKey),
+          row.permissionsJson || stringifyPermissions(defaultPermissionsForRole(roleKey), roleKey),
+          now,
+          now,
+        );
       }
-      seen.add(roleKey);
-      const now = new Date().toISOString();
+    }
+  }
+
+  synchronizeUserRoleAssignments() {
+    const users = this.listUsers();
+    for (const user of users) {
+      const roleKeys = parseRoleKeysJson(user.roleKeysJson, user.role || 'member');
+      const primaryRole = pickPrimaryRole(roleKeys);
+      const permissions = buildCombinedPermissionsForRoleKeys(roleKeys, this);
       this.db.prepare(`
-        INSERT INTO roles (key, label, permissions_json, is_system_role, created_at, updated_at)
-        VALUES (?, ?, ?, 0, ?, ?)
+        UPDATE users
+        SET role = ?, role_keys_json = ?, permissions_json = ?, updated_at = COALESCE(updated_at, ?)
+        WHERE id = ?
       `).run(
-        roleKey,
-        legacyRoleLabel(roleKey),
-        row.permissionsJson || stringifyPermissions(defaultPermissionsForRole(roleKey), roleKey),
-        now,
-        now,
+        primaryRole,
+        stringifyRoleKeys(roleKeys, primaryRole),
+        stringifyPermissions(permissions, primaryRole),
+        user.updatedAt || new Date().toISOString(),
+        user.id,
       );
     }
   }
@@ -334,11 +448,12 @@ class AppDatabase {
     const now = new Date().toISOString();
     const passwordHash = hashPassword(this.config.adminPassword);
     this.db.prepare(`
-      INSERT INTO users (username, password_hash, role, permissions_json, must_change_password, created_at, updated_at)
-      VALUES (?, ?, 'admin', ?, 0, ?, ?)
+      INSERT INTO users (username, password_hash, role, role_keys_json, permissions_json, must_change_password, created_at, updated_at)
+      VALUES (?, ?, 'admin', ?, ?, 0, ?, ?)
     `).run(
       this.config.adminUsername,
       passwordHash,
+      stringifyRoleKeys(['admin'], 'admin'),
       stringifyPermissions({}, 'admin'),
       now,
       now,
@@ -359,6 +474,7 @@ class AppDatabase {
         username,
         password_hash AS passwordHash,
         role,
+        role_keys_json AS roleKeysJson,
         permissions_json AS permissionsJson,
         must_change_password AS mustChangePassword,
         created_at AS createdAt,
@@ -375,6 +491,7 @@ class AppDatabase {
         username,
         password_hash AS passwordHash,
         role,
+        role_keys_json AS roleKeysJson,
         permissions_json AS permissionsJson,
         must_change_password AS mustChangePassword,
         created_at AS createdAt,
@@ -391,6 +508,7 @@ class AppDatabase {
         username,
         password_hash AS passwordHash,
         role,
+        role_keys_json AS roleKeysJson,
         permissions_json AS permissionsJson,
         must_change_password AS mustChangePassword,
         created_at AS createdAt,
@@ -409,13 +527,15 @@ class AppDatabase {
   }
 
   createUser(user) {
+    const roleKeysJson = user.roleKeysJson || stringifyRoleKeys([user.role], user.role || 'member');
     const result = this.db.prepare(`
-      INSERT INTO users (username, password_hash, role, permissions_json, must_change_password, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO users (username, password_hash, role, role_keys_json, permissions_json, must_change_password, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       user.username,
       user.passwordHash,
       user.role,
+      roleKeysJson,
       user.permissionsJson,
       user.mustChangePassword ? 1 : 0,
       user.createdAt,
@@ -426,44 +546,48 @@ class AppDatabase {
   }
 
   getRoleByKey(key) {
-    return this.db.prepare(`
+    const role = this.db.prepare(`
       SELECT
-        r.key,
-        r.label,
-        r.permissions_json AS permissionsJson,
-        r.is_system_role AS systemRole,
-        r.created_at AS createdAt,
-        r.updated_at AS updatedAt,
-        COUNT(u.id) AS assignedUserCount
-      FROM roles r
-      LEFT JOIN users u ON u.role = r.key
-      WHERE r.key = ?
-      GROUP BY r.key, r.label, r.permissions_json, r.is_system_role, r.created_at, r.updated_at
+        key,
+        label,
+        permissions_json AS permissionsJson,
+        is_system_role AS systemRole,
+        created_at AS createdAt,
+        updated_at AS updatedAt
+      FROM roles
+      WHERE key = ?
     `).get(key);
+    if (!role) {
+      return role;
+    }
+    return {
+      ...role,
+      assignedUserCount: this.countUsersByRole(role.key),
+    };
   }
 
   listRoles() {
     return this.db.prepare(`
       SELECT
-        r.key,
-        r.label,
-        r.permissions_json AS permissionsJson,
-        r.is_system_role AS systemRole,
-        r.created_at AS createdAt,
-        r.updated_at AS updatedAt,
-        COUNT(u.id) AS assignedUserCount
-      FROM roles r
-      LEFT JOIN users u ON u.role = r.key
-      GROUP BY r.key, r.label, r.permissions_json, r.is_system_role, r.created_at, r.updated_at
+        key,
+        label,
+        permissions_json AS permissionsJson,
+        is_system_role AS systemRole,
+        created_at AS createdAt,
+        updated_at AS updatedAt
+      FROM roles
       ORDER BY
-        CASE r.key
+        CASE key
           WHEN 'admin' THEN 0
           WHEN 'member' THEN 1
           ELSE 2
         END ASC,
-        LOWER(r.label) ASC,
-        LOWER(r.key) ASC
-    `).all();
+        LOWER(label) ASC,
+        LOWER(key) ASC
+    `).all().map((role) => ({
+      ...role,
+      assignedUserCount: this.countUsersByRole(role.key),
+    }));
   }
 
   createRole(role) {
@@ -502,20 +626,22 @@ class AppDatabase {
   }
 
   updateUsersPermissionsByRole(roleKey, permissionsJson, updatedAt) {
-    this.db.prepare(`
-      UPDATE users
-      SET permissions_json = ?, updated_at = ?
-      WHERE role = ?
-    `).run(permissionsJson, updatedAt, roleKey);
+    const users = this.listUsers().filter((user) => parseRoleKeysJson(user.roleKeysJson, user.role).includes(roleKey));
+    for (const user of users) {
+      const roleKeys = parseRoleKeysJson(user.roleKeysJson, user.role);
+      const primaryRole = pickPrimaryRole(roleKeys);
+      const permissions = buildCombinedPermissionsForRoleKeys(roleKeys, this);
+      this.updateUser(user.id, {
+        permissionsJson: stringifyPermissions(permissions, primaryRole),
+        role: primaryRole,
+        roleKeysJson: stringifyRoleKeys(roleKeys, primaryRole),
+        updatedAt,
+      });
+    }
   }
 
   countUsersByRole(roleKey) {
-    const result = this.db.prepare(`
-      SELECT COUNT(*) AS count
-      FROM users
-      WHERE role = ?
-    `).get(roleKey);
-    return result.count;
+    return this.listUsers().filter((user) => parseRoleKeysJson(user.roleKeysJson, user.role).includes(roleKey)).length;
   }
 
   deleteRole(key) {
@@ -614,6 +740,7 @@ class AppDatabase {
         u.username AS username,
         u.password_hash AS passwordHash,
         u.role AS role,
+        u.role_keys_json AS roleKeysJson,
         u.permissions_json AS permissionsJson,
         u.must_change_password AS mustChangePassword,
         u.created_at AS createdAt,
@@ -662,6 +789,96 @@ class AppDatabase {
       session.tmuxSessionName,
       session.createdAt,
     );
+  }
+
+  listTerminalServiceProxiesForSession(sessionId) {
+    return this.db.prepare(`
+      SELECT
+        id,
+        terminal_session_id AS terminalSessionId,
+        proxy_path AS proxyPath,
+        proxy_port AS proxyPort,
+        sort_order AS sortOrder,
+        created_at AS createdAt,
+        updated_at AS updatedAt
+      FROM terminal_service_proxies
+      WHERE terminal_session_id = ?
+      ORDER BY sort_order ASC, id ASC
+    `).all(sessionId);
+  }
+
+  listTerminalServiceProxiesForSessions(sessionIds) {
+    const normalizedIds = [...new Set((Array.isArray(sessionIds) ? sessionIds : [])
+      .map((sessionId) => String(sessionId || '').trim())
+      .filter(Boolean))];
+    if (normalizedIds.length === 0) {
+      return [];
+    }
+
+    const placeholders = normalizedIds.map(() => '?').join(', ');
+    return this.db.prepare(`
+      SELECT
+        id,
+        terminal_session_id AS terminalSessionId,
+        proxy_path AS proxyPath,
+        proxy_port AS proxyPort,
+        sort_order AS sortOrder,
+        created_at AS createdAt,
+        updated_at AS updatedAt
+      FROM terminal_service_proxies
+      WHERE terminal_session_id IN (${placeholders})
+      ORDER BY terminal_session_id ASC, sort_order ASC, id ASC
+    `).all(...normalizedIds);
+  }
+
+  replaceTerminalServiceProxies(sessionId, proxies, updatedAt = new Date().toISOString()) {
+    const normalizedSessionId = String(sessionId || '').trim();
+    const entries = (Array.isArray(proxies) ? proxies : []).map((proxy, index) => ({
+      proxyPath: String(proxy?.proxyPath || '').trim(),
+      proxyPort: Number(proxy?.proxyPort),
+      sortOrder: Number.isInteger(proxy?.sortOrder) ? proxy.sortOrder : index,
+    }));
+    const primaryProxy = entries[0] || null;
+    const insert = this.db.prepare(`
+      INSERT INTO terminal_service_proxies (
+        terminal_session_id, proxy_path, proxy_port, sort_order, created_at, updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?)
+    `);
+
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare(`
+        DELETE FROM terminal_service_proxies
+        WHERE terminal_session_id = ?
+      `).run(normalizedSessionId);
+
+      entries.forEach((proxy, index) => {
+        insert.run(
+          normalizedSessionId,
+          proxy.proxyPath,
+          proxy.proxyPort,
+          Number.isInteger(proxy.sortOrder) ? proxy.sortOrder : index,
+          updatedAt,
+          updatedAt,
+        );
+      });
+
+      this.db.prepare(`
+        UPDATE terminal_sessions
+        SET proxy_path = ?, proxy_port = ?
+        WHERE id = ?
+      `).run(
+        primaryProxy?.proxyPath || '',
+        normalizeSqlValue(primaryProxy?.proxyPort ?? null),
+        normalizedSessionId,
+      );
+
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   listTerminalSessionsForUser(userId) {
@@ -899,6 +1116,39 @@ class AppDatabase {
     `).get(proxyPath);
   }
 
+  getTerminalServiceProxyByPath(proxyPath) {
+    return this.db.prepare(`
+      SELECT
+        p.id,
+        p.terminal_session_id AS terminalSessionId,
+        p.proxy_path AS proxyPath,
+        p.proxy_port AS proxyPort,
+        p.sort_order AS sortOrder,
+        p.created_at AS createdAt,
+        p.updated_at AS updatedAt,
+        s.id AS sessionId,
+        s.owner_user_id AS ownerUserId,
+        s.display_name AS displayName,
+        s.status,
+        s.cwd,
+        s.shell,
+        s.runtime_mode AS runtimeMode,
+        s.startup_command AS startupCommand,
+        s.platform,
+        s.tmux_session_name AS tmuxSessionName,
+        s.created_at AS sessionCreatedAt,
+        s.last_attached_at AS lastAttachedAt,
+        s.closed_at AS closedAt,
+        s.exit_reason AS exitReason,
+        s.active_connection_count AS activeConnectionCount
+      FROM terminal_service_proxies p
+      JOIN terminal_sessions s ON s.id = p.terminal_session_id
+      WHERE p.proxy_path = ?
+      COLLATE NOCASE
+      LIMIT 1
+    `).get(proxyPath);
+  }
+
   listConfiguredProxySessions() {
     return this.db.prepare(`
       SELECT
@@ -923,6 +1173,36 @@ class AppDatabase {
       WHERE proxy_path IS NOT NULL
         AND proxy_path != ''
       ORDER BY created_at DESC
+    `).all();
+  }
+
+  listConfiguredTerminalServiceProxies() {
+    return this.db.prepare(`
+      SELECT
+        p.id,
+        p.terminal_session_id AS terminalSessionId,
+        p.proxy_path AS proxyPath,
+        p.proxy_port AS proxyPort,
+        p.sort_order AS sortOrder,
+        p.created_at AS createdAt,
+        p.updated_at AS updatedAt,
+        s.owner_user_id AS ownerUserId,
+        s.display_name AS displayName,
+        s.status,
+        s.cwd,
+        s.shell,
+        s.runtime_mode AS runtimeMode,
+        s.startup_command AS startupCommand,
+        s.platform,
+        s.tmux_session_name AS tmuxSessionName,
+        s.created_at AS sessionCreatedAt,
+        s.last_attached_at AS lastAttachedAt,
+        s.closed_at AS closedAt,
+        s.exit_reason AS exitReason,
+        s.active_connection_count AS activeConnectionCount
+      FROM terminal_service_proxies p
+      JOIN terminal_sessions s ON s.id = p.terminal_session_id
+      ORDER BY p.proxy_path COLLATE NOCASE ASC, p.sort_order ASC, p.id ASC
     `).all();
   }
 
@@ -1084,6 +1364,23 @@ function legacyRoleLabel(roleKey) {
     return '成员';
   }
   return roleKey;
+}
+
+function buildCombinedPermissionsForRoleKeys(roleKeys, db) {
+  const normalizedRoleKeys = parseRoleKeysJson(JSON.stringify(roleKeys), 'member');
+  if (normalizedRoleKeys.includes('admin')) {
+    return defaultPermissionsForRole('admin');
+  }
+
+  const combined = Object.fromEntries(PERMISSION_KEYS.map((permissionKey) => [permissionKey, false]));
+  for (const roleKey of normalizedRoleKeys) {
+    const roleRecord = db.getRoleByKey(roleKey);
+    const rolePermissions = parsePermissionsJson(roleRecord?.permissionsJson, roleKey);
+    for (const [permissionKey, enabled] of Object.entries(rolePermissions)) {
+      combined[permissionKey] = Boolean(combined[permissionKey] || enabled);
+    }
+  }
+  return combined;
 }
 
 module.exports = {

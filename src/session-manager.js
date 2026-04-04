@@ -189,7 +189,18 @@ class TerminalSessionManager {
     return this.listSessionsForPermissionConfig(targetUserId);
   }
 
-  createSession({ userId, displayName, cwd, shell, runtimeMode, startupCommand, proxyPath, proxyPort, context }) {
+  createSession({
+    userId,
+    displayName,
+    cwd,
+    shell,
+    runtimeMode,
+    startupCommand,
+    proxyPath,
+    proxyPort,
+    serviceProxies,
+    context,
+  }) {
     if (!this.tmuxAdapter.isAvailable()) {
       const error = new Error('tmux is not available');
       error.statusCode = 503;
@@ -212,13 +223,14 @@ class TerminalSessionManager {
     const resolvedShell = shell || this.config.defaultShell;
     const resolvedRuntimeMode = normalizeRuntimeMode(runtimeMode);
     const nextDisplayName = normalizeSessionDisplayName(displayName || path.basename(resolvedCwd) || 'terminal');
-    const nextProxyPort = normalizeProxyPort(proxyPort);
-    const nextProxyPath = normalizeProxyPath(proxyPath);
+    const nextServiceProxies = normalizeServiceProxies(serviceProxies, { proxyPath, proxyPort });
+    const primaryProxy = nextServiceProxies[0] || { proxyPath: '', proxyPort: null };
     this.assertUniqueDisplayName(userId, nextDisplayName);
-    this.assertUniqueProxyPath(nextProxyPath);
+    this.assertUniqueServiceProxies(nextServiceProxies);
     const id = createId();
     const tmuxSessionName = `rda-${id}`;
     const now = new Date().toISOString();
+    let created = false;
 
     try {
       this.db.createTerminalSession({
@@ -230,13 +242,18 @@ class TerminalSessionManager {
         shell: resolvedShell,
         runtimeMode: resolvedRuntimeMode,
         startupCommand: String(startupCommand || ''),
-        proxyPath: nextProxyPath,
-        proxyPort: nextProxyPort,
+        proxyPath: primaryProxy.proxyPath,
+        proxyPort: primaryProxy.proxyPort,
         platform: os.platform(),
         tmuxSessionName,
         createdAt: now,
       });
+      created = true;
+      this.db.replaceTerminalServiceProxies(id, nextServiceProxies, now);
     } catch (error) {
+      if (created && this.db.getTerminalSessionById(id)) {
+        this.db.deleteTerminalSession(id);
+      }
       throw normalizeTerminalSessionWriteError(error);
     }
 
@@ -255,8 +272,9 @@ class TerminalSessionManager {
           shell: resolvedShell,
           runtimeMode: resolvedRuntimeMode,
           startupCommand: String(startupCommand || ''),
-          proxyPath: nextProxyPath,
-          proxyPort: nextProxyPort,
+          proxyPath: primaryProxy.proxyPath,
+          proxyPort: primaryProxy.proxyPort,
+          serviceProxies: nextServiceProxies,
         },
       });
     } catch (error) {
@@ -272,7 +290,19 @@ class TerminalSessionManager {
     return this.db.getTerminalSessionById(id);
   }
 
-  updateSessionConfig({ userId, sessionId, displayName, cwd, shell, runtimeMode, startupCommand, proxyPath, proxyPort, context }) {
+  updateSessionConfig({
+    userId,
+    sessionId,
+    displayName,
+    cwd,
+    shell,
+    runtimeMode,
+    startupCommand,
+    proxyPath,
+    proxyPort,
+    serviceProxies,
+    context,
+  }) {
     const session = this.reconcileSessionState(this.assertSessionPermission(userId, sessionId, 'terminal.configure'));
     if (session.status === 'RUNNING') {
       const error = new Error('Please detach from the terminal before editing its config');
@@ -289,10 +319,10 @@ class TerminalSessionManager {
     const resolvedRuntimeMode = normalizeRuntimeMode(runtimeMode || session.runtimeMode);
     const nextDisplayName = normalizeSessionDisplayName(displayName || path.basename(resolvedCwd) || session.displayName || 'terminal');
     const nextStartupCommand = String(startupCommand || '');
-    const nextProxyPort = normalizeProxyPort(proxyPort);
-    const nextProxyPath = normalizeProxyPath(proxyPath);
+    const nextServiceProxies = normalizeServiceProxies(serviceProxies, { proxyPath, proxyPort });
+    const primaryProxy = nextServiceProxies[0] || { proxyPath: '', proxyPort: null };
     this.assertUniqueDisplayName(session.ownerUserId, nextDisplayName, session.id);
-    this.assertUniqueProxyPath(nextProxyPath, session.id);
+    this.assertUniqueServiceProxies(nextServiceProxies, session.id);
 
     try {
       this.db.updateTerminalSessionState(session.id, {
@@ -301,9 +331,10 @@ class TerminalSessionManager {
         shell: resolvedShell,
         runtimeMode: resolvedRuntimeMode,
         startupCommand: nextStartupCommand,
-        proxyPath: nextProxyPath,
-        proxyPort: nextProxyPort,
+        proxyPath: primaryProxy.proxyPath,
+        proxyPort: primaryProxy.proxyPort,
       });
+      this.db.replaceTerminalServiceProxies(session.id, nextServiceProxies, new Date().toISOString());
     } catch (error) {
       throw normalizeTerminalSessionWriteError(error);
     }
@@ -320,8 +351,9 @@ class TerminalSessionManager {
         shell: resolvedShell,
         runtimeMode: resolvedRuntimeMode,
         startupCommand: nextStartupCommand,
-        proxyPath: nextProxyPath,
-        proxyPort: nextProxyPort,
+        proxyPath: primaryProxy.proxyPath,
+        proxyPort: primaryProxy.proxyPort,
+        serviceProxies: nextServiceProxies,
       },
     });
 
@@ -754,20 +786,31 @@ class TerminalSessionManager {
     throw error;
   }
 
-  assertUniqueProxyPath(proxyPath, excludeSessionId = null) {
-    if (!proxyPath) {
-      return;
-    }
+  assertUniqueServiceProxies(serviceProxies, excludeSessionId = null) {
+    const seenPaths = new Set();
+    for (const proxy of Array.isArray(serviceProxies) ? serviceProxies : []) {
+      if (!proxy?.proxyPath) {
+        continue;
+      }
+      const key = proxy.proxyPath.toLowerCase();
+      if (seenPaths.has(key)) {
+        const duplicate = new Error('代理路径不能重复');
+        duplicate.statusCode = 400;
+        duplicate.code = 'TERMINAL_PROXY_PATH_DUPLICATE';
+        throw duplicate;
+      }
+      seenPaths.add(key);
 
-    const conflict = this.db.getTerminalSessionByProxyPath?.(proxyPath);
-    if (!conflict || String(conflict.id) === String(excludeSessionId || '')) {
-      return;
-    }
+      const conflict = this.db.getTerminalServiceProxyByPath?.(proxy.proxyPath);
+      if (!conflict || String(conflict.terminalSessionId || conflict.sessionId || '') === String(excludeSessionId || '')) {
+        continue;
+      }
 
-    const error = new Error('代理路径已存在');
-    error.statusCode = 409;
-    error.code = 'TERMINAL_PROXY_PATH_CONFLICT';
-    throw error;
+      const error = new Error('代理路径已存在');
+      error.statusCode = 409;
+      error.code = 'TERMINAL_PROXY_PATH_CONFLICT';
+      throw error;
+    }
   }
 }
 
@@ -834,7 +877,9 @@ function normalizeTerminalSessionWriteError(error) {
   }
 
   if (String(error?.message || '').includes('idx_terminal_sessions_proxy_path_nocase')
-    || String(error?.message || '').includes('UNIQUE constraint failed: terminal_sessions.proxy_path')) {
+    || String(error?.message || '').includes('idx_terminal_service_proxies_path_nocase')
+    || String(error?.message || '').includes('UNIQUE constraint failed: terminal_sessions.proxy_path')
+    || String(error?.message || '').includes('UNIQUE constraint failed: terminal_service_proxies.proxy_path')) {
     const conflict = new Error('代理路径已存在');
     conflict.statusCode = 409;
     conflict.code = 'TERMINAL_PROXY_PATH_CONFLICT';
@@ -880,6 +925,34 @@ function normalizeProxyPath(value) {
     throw error;
   }
   return collapsed;
+}
+
+function normalizeServiceProxies(serviceProxies, legacyProxy = {}) {
+  const source = Array.isArray(serviceProxies) && serviceProxies.length > 0
+    ? serviceProxies
+    : ((legacyProxy.proxyPath || legacyProxy.proxyPort)
+      ? [{ proxyPath: legacyProxy.proxyPath, proxyPort: legacyProxy.proxyPort }]
+      : []);
+
+  const normalized = [];
+  for (const proxy of source) {
+    const nextProxyPath = normalizeProxyPath(proxy?.proxyPath);
+    const nextProxyPort = normalizeProxyPort(proxy?.proxyPort);
+    if (!nextProxyPath && nextProxyPort === null) {
+      continue;
+    }
+    if (!nextProxyPath || nextProxyPort === null) {
+      const error = new Error('每条代理配置都必须同时填写代理路径和代理端口');
+      error.statusCode = 400;
+      error.code = 'TERMINAL_PROXY_CONFIG_INCOMPLETE';
+      throw error;
+    }
+    normalized.push({
+      proxyPath: nextProxyPath,
+      proxyPort: nextProxyPort,
+    });
+  }
+  return normalized;
 }
 
 module.exports = {

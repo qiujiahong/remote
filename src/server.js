@@ -136,7 +136,7 @@ const server = http.createServer(async (req, res) => {
       setCookie(res, serializeCookie(config.cookieName, result.sessionToken, {
         httpOnly: true,
         maxAge: Math.floor(config.sessionTtlMs / 1000),
-        path: config.basePath || '/',
+        path: '/',
         sameSite: 'Lax',
         secure: config.secureCookies,
       }));
@@ -150,7 +150,7 @@ const server = http.createServer(async (req, res) => {
       setCookie(res, serializeCookie(config.cookieName, '', {
         expires: new Date(0),
         httpOnly: true,
-        path: config.basePath || '/',
+        path: '/',
         sameSite: 'Lax',
         secure: config.secureCookies,
       }));
@@ -334,6 +334,7 @@ const server = http.createServer(async (req, res) => {
           displayName: body.displayName,
           cwd: body.cwd,
           shell: body.shell,
+          serviceProxies: body.serviceProxies,
           proxyPath: body.proxyPath,
           proxyPort: body.proxyPort,
           runtimeMode: body.runtimeMode,
@@ -390,6 +391,7 @@ const server = http.createServer(async (req, res) => {
           displayName: body.displayName,
           cwd: body.cwd,
           shell: body.shell,
+          serviceProxies: body.serviceProxies,
           proxyPath: body.proxyPath,
           proxyPort: body.proxyPort,
           runtimeMode: body.runtimeMode,
@@ -507,6 +509,7 @@ const server = http.createServer(async (req, res) => {
           context,
           nextPassword: body.password,
           role: body.role,
+          roles: body.roles,
           username: body.username,
         });
         sendJson(res, 201, result);
@@ -536,6 +539,7 @@ const server = http.createServer(async (req, res) => {
           context,
           nextPassword: body.password,
           role: body.role,
+          roles: body.roles,
           targetUserId: Number.parseInt(adminUserMatch[1], 10),
           username: body.username,
         });
@@ -602,6 +606,21 @@ const server = http.createServer(async (req, res) => {
           context,
           permissions: body.permissions,
           targetRoleKey: adminRolePermissionMatch[1],
+        });
+        sendJson(res, 200, { role });
+        return;
+      }
+
+      const adminRoleMemberMatch = normalizedPath.match(/^\/api\/admin\/roles\/([^/]+)\/members$/);
+      if (method === 'PATCH' && adminRoleMemberMatch) {
+        assertPermission(auth.user, 'system.managePermissions', 'Permission configuration permission is required');
+        const body = await readJsonBody(req);
+        const role = authService.updateRoleMembers({
+          actorUserId: auth.user.id,
+          context,
+          memberReassignments: body.memberReassignments,
+          memberUserIds: body.memberUserIds,
+          targetRoleKey: adminRoleMemberMatch[1],
         });
         sendJson(res, 200, { role });
         return;
@@ -763,20 +782,45 @@ function runtimeStatus() {
 }
 
 function enrichSessions(sessions) {
+  const proxiesBySessionId = groupServiceProxiesBySessionId(
+    db.listTerminalServiceProxiesForSessions((Array.isArray(sessions) ? sessions : []).map((session) => session.id)),
+  );
   return sessions.map((session) => {
     const runtime = inspectWorkspaceRuntime({
       config,
       runtimeMode: session.runtimeMode,
       sessionId: session.id,
     });
+    const serviceProxies = proxiesBySessionId.get(session.id) || [];
     return {
       ...session,
       editorOpen: codeServerService.hasSessionEditor(session.id),
-      proxyPublicUrl: buildPublicProxyUrl(session.proxyPath),
+      proxyPath: session.proxyPath || serviceProxies[0]?.proxyPath || '',
+      proxyPort: session.proxyPort ?? serviceProxies[0]?.proxyPort ?? null,
+      proxyPublicUrl: buildPublicProxyUrl(serviceProxies[0]?.proxyPath || session.proxyPath),
+      proxyPublicUrls: serviceProxies.map((proxy) => buildPublicProxyUrl(proxy.proxyPath)).filter(Boolean),
+      serviceProxies,
       requiresRestart: runtime.requiresRestart,
       sandboxVersion: runtime.sandboxVersion,
     };
   });
+}
+
+function groupServiceProxiesBySessionId(rows) {
+  const grouped = new Map();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const sessionId = String(row.terminalSessionId || row.sessionId || '');
+    if (!grouped.has(sessionId)) {
+      grouped.set(sessionId, []);
+    }
+    grouped.get(sessionId).push({
+      id: row.id,
+      proxyPath: row.proxyPath,
+      proxyPort: row.proxyPort,
+      sortOrder: row.sortOrder,
+    });
+  }
+  return grouped;
 }
 
 function assertPermission(user, permissionKey, message) {
@@ -1206,8 +1250,8 @@ function matchProxySessionByPath(pathname) {
   if (!pathname || pathname === '/') {
     return null;
   }
-  const candidates = db.listConfiguredProxySessions()
-    .filter((session) => matchesProxyPath(pathname, session.proxyPath))
+  const candidates = db.listConfiguredTerminalServiceProxies()
+    .filter((proxy) => matchesProxyPath(pathname, proxy.proxyPath))
     .sort((left, right) => String(right.proxyPath || '').length - String(left.proxyPath || '').length);
   return candidates[0] || null;
 }
@@ -1229,7 +1273,7 @@ function resolveTerminalProxyTarget(user, pathname) {
     throw error;
   }
   const session = sessionManager.reconcileSessionState(
-    sessionManager.assertSessionPermission(user.id, matched.id, 'terminal.connect'),
+    sessionManager.assertSessionPermission(user.id, matched.terminalSessionId || matched.sessionId, 'terminal.connect'),
   );
   if (['EXITED', 'ERROR'].includes(session.status)) {
     const error = new Error('Terminal session already ended');
@@ -1242,7 +1286,7 @@ function resolveTerminalProxyTarget(user, pathname) {
     host: '127.0.0.1',
     port: matched.proxyPort,
     proxyPath: matched.proxyPath,
-    sessionId: matched.id,
+    sessionId: matched.terminalSessionId || matched.sessionId,
   };
 }
 

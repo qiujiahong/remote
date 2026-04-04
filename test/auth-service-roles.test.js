@@ -51,6 +51,56 @@ test('createUser generates a strong random password when omitted', () => {
   }
 });
 
+test('user updates can persist multiple roles and merge permissions', () => {
+  const { authService, runtimeDir } = createFixture();
+  try {
+    authService.createRole({
+      actorUserId: 1,
+      context: {},
+      key: 'developer',
+      label: '开发成员',
+      permissions: {
+        'files.delete': false,
+        'files.download': true,
+        'files.rename': true,
+        'files.upload': true,
+        'files.view': true,
+        'system.managePermissions': false,
+        'system.manageUsers': false,
+        'system.viewAudit': true,
+        'terminal.close': true,
+        'terminal.configure': true,
+        'terminal.connect': true,
+        'terminal.create': true,
+        'terminal.delete': false,
+        'terminal.editor': true,
+      },
+    });
+
+    const created = authService.createUser({
+      actorUserId: 1,
+      context: {},
+      nextPassword: 'Alice123!',
+      role: 'member',
+      username: 'alice',
+    }).user;
+
+    const updated = authService.updateUser({
+      actorUserId: 1,
+      context: {},
+      roles: ['member', 'developer'],
+      targetUserId: created.id,
+      username: 'alice',
+    });
+
+    assert.deepEqual(updated.roles, ['member', 'developer']);
+    assert.equal(updated.permissions['system.viewAudit'], true);
+    assert.equal(updated.permissions['terminal.delete'], true);
+  } finally {
+    fs.rmSync(runtimeDir, { force: true, recursive: true });
+  }
+});
+
 test('role permission updates sync to users bound to that role', () => {
   const { authService, db, runtimeDir } = createFixture();
   try {
@@ -113,6 +163,213 @@ test('role permission updates sync to users bound to that role', () => {
     assert.ok(refreshed.permissionsJson.includes('"terminal.delete":true'));
     assert.equal(sanitized.permissions['terminal.delete'], true);
     assert.equal(sanitized.permissions['files.delete'], true);
+  } finally {
+    fs.rmSync(runtimeDir, { force: true, recursive: true });
+  }
+});
+
+test('role member updates add and remove role bindings while preserving other roles', () => {
+  const { authService, db, runtimeDir } = createFixture();
+  try {
+    authService.createRole({
+      actorUserId: 1,
+      context: {},
+      key: 'developer',
+      label: '开发成员',
+      permissions: {
+        'files.delete': false,
+        'files.download': true,
+        'files.rename': true,
+        'files.upload': true,
+        'files.view': true,
+        'system.managePermissions': false,
+        'system.manageUsers': false,
+        'system.viewAudit': true,
+        'terminal.close': true,
+        'terminal.configure': true,
+        'terminal.connect': true,
+        'terminal.create': true,
+        'terminal.delete': false,
+        'terminal.editor': true,
+      },
+    });
+
+    const alice = authService.createUser({
+      actorUserId: 1,
+      context: {},
+      nextPassword: 'Alice123!',
+      role: 'member',
+      username: 'alice',
+    }).user;
+    const bob = authService.createUser({
+      actorUserId: 1,
+      context: {},
+      nextPassword: 'Bob12345!',
+      role: 'member',
+      username: 'bob',
+    }).user;
+
+    authService.updateRoleMembers({
+      actorUserId: 1,
+      context: {},
+      memberUserIds: [alice.id, bob.id],
+      targetRoleKey: 'developer',
+    });
+
+    assert.deepEqual(authService.listUsers().find((user) => user.username === 'alice').roles, ['member', 'developer']);
+    assert.deepEqual(authService.listUsers().find((user) => user.username === 'bob').roles, ['member', 'developer']);
+    assert.equal(authService.listUsers().find((user) => user.username === 'alice').permissions['terminal.delete'], true);
+
+    authService.updateRoleMembers({
+      actorUserId: 1,
+      context: {},
+      memberUserIds: [bob.id],
+      targetRoleKey: 'developer',
+    });
+
+    const aliceRefreshed = db.getUserByUsername('alice');
+    const bobRefreshed = db.getUserByUsername('bob');
+    assert.equal(aliceRefreshed.role, 'member');
+    assert.equal(bobRefreshed.role, 'developer');
+    assert.deepEqual(authService.listUsers().find((user) => user.username === 'alice').roles, ['member']);
+    assert.deepEqual(authService.listUsers().find((user) => user.username === 'bob').roles, ['member', 'developer']);
+    assert.ok(aliceRefreshed.permissionsJson.includes('"terminal.delete":true'));
+  } finally {
+    fs.rmSync(runtimeDir, { force: true, recursive: true });
+  }
+});
+
+test('member role updates can add users back to member without removing existing members', () => {
+  const { authService, db, runtimeDir } = createFixture();
+  try {
+    authService.createRole({
+      actorUserId: 1,
+      context: {},
+      key: 'developer',
+      label: '开发成员',
+      permissions: {
+        'files.delete': false,
+        'files.download': true,
+        'files.rename': true,
+        'files.upload': true,
+        'files.view': true,
+        'system.managePermissions': false,
+        'system.manageUsers': false,
+        'system.viewAudit': true,
+        'terminal.close': true,
+        'terminal.configure': true,
+        'terminal.connect': true,
+        'terminal.create': true,
+        'terminal.delete': false,
+        'terminal.editor': true,
+      },
+    });
+
+    const alice = authService.createUser({
+      actorUserId: 1,
+      context: {},
+      nextPassword: 'Alice123!',
+      role: 'member',
+      username: 'alice',
+    }).user;
+    const bob = authService.createUser({
+      actorUserId: 1,
+      context: {},
+      nextPassword: 'Bob12345!',
+      role: 'developer',
+      username: 'bob',
+    }).user;
+
+    authService.updateRoleMembers({
+      actorUserId: 1,
+      context: {},
+      memberUserIds: [alice.id, bob.id],
+      targetRoleKey: 'member',
+    });
+
+    const aliceRefreshed = db.getUserByUsername('alice');
+    const bobRefreshed = db.getUserByUsername('bob');
+    assert.equal(aliceRefreshed.role, 'member');
+    assert.equal(bobRefreshed.role, 'developer');
+    assert.deepEqual(authService.listUsers().find((user) => user.username === 'bob').roles, ['developer', 'member']);
+    assert.ok(bobRefreshed.permissionsJson.includes('"terminal.delete":true'));
+  } finally {
+    fs.rmSync(runtimeDir, { force: true, recursive: true });
+  }
+});
+
+test('member role updates can remove existing members when they still have other roles', () => {
+  const { authService, db, runtimeDir } = createFixture();
+  try {
+    authService.createRole({
+      actorUserId: 1,
+      context: {},
+      key: 'developer',
+      label: '开发成员',
+      permissions: {
+        'files.delete': false,
+        'files.download': true,
+        'files.rename': true,
+        'files.upload': true,
+        'files.view': true,
+        'system.managePermissions': false,
+        'system.manageUsers': false,
+        'system.viewAudit': true,
+        'terminal.close': true,
+        'terminal.configure': true,
+        'terminal.connect': true,
+        'terminal.create': true,
+        'terminal.delete': false,
+        'terminal.editor': true,
+      },
+    });
+
+    const alice = authService.createUser({
+      actorUserId: 1,
+      context: {},
+      nextPassword: 'Alice123!',
+      roles: ['member', 'developer'],
+      username: 'alice',
+    }).user;
+
+    authService.updateRoleMembers({
+      actorUserId: 1,
+      context: {},
+      memberUserIds: [],
+      targetRoleKey: 'member',
+    });
+
+    const aliceRefreshed = db.getUserByUsername('alice');
+    assert.equal(aliceRefreshed.role, 'developer');
+    assert.deepEqual(authService.listUsers().find((user) => user.username === 'alice').roles, ['developer']);
+    assert.ok(aliceRefreshed.permissionsJson.includes('"terminal.delete":false'));
+  } finally {
+    fs.rmSync(runtimeDir, { force: true, recursive: true });
+  }
+});
+
+test('member role updates reject removing the sole remaining role', () => {
+  const { authService, runtimeDir } = createFixture();
+  try {
+    const alice = authService.createUser({
+      actorUserId: 1,
+      context: {},
+      nextPassword: 'Alice123!',
+      role: 'member',
+      username: 'alice',
+    }).user;
+
+    assert.throws(() => authService.updateRoleMembers({
+      actorUserId: 1,
+      context: {},
+      memberUserIds: [],
+      targetRoleKey: 'member',
+    }), {
+      code: 'USER_ROLE_REQUIRED',
+      message: '用户 alice 至少保留一个角色',
+    });
+
+    assert.equal(authService.listUsers().find((user) => user.id === alice.id)?.role, 'member');
   } finally {
     fs.rmSync(runtimeDir, { force: true, recursive: true });
   }

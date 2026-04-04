@@ -39,6 +39,7 @@ function createConfig() {
     attachTokenTtlMs: readNumber(process.env.RDA_ATTACH_TOKEN_TTL_MS, 60 * 1000),
     maxTerminalSessionsPerUser: readNumber(process.env.RDA_MAX_TERMINALS_PER_USER, 10),
     defaultShell: process.env.RDA_DEFAULT_SHELL || process.env.SHELL || '/bin/zsh',
+    terminalLocale: process.env.RDA_TERMINAL_LOCALE || process.env.LC_CTYPE || process.env.LANG || 'en_US.UTF-8',
     systemWorkdirRoot: path.resolve(process.env.RDA_SYSTEM_WORKDIR_ROOT || process.env.RDA_DEFAULT_WORKDIR || '/Users/jgdt/Desktop/codes/' || os.homedir() || process.env.HOME || rootDir),
     defaultWorkdir: path.resolve(process.env.RDA_SYSTEM_WORKDIR_ROOT || process.env.RDA_DEFAULT_WORKDIR || '/Users/jgdt/Desktop/codes/' || os.homedir() || process.env.HOME || rootDir),
     publicUrlPrefix: process.env.RDA_PUBLIC_URL_PREFIX || '',

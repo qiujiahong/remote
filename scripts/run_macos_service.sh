@@ -7,6 +7,10 @@ LOG_DIR="$RUNTIME_DIR/logs"
 
 mkdir -p "$LOG_DIR"
 
+export LANG="${LANG:-${RDA_TERMINAL_LOCALE:-en_US.UTF-8}}"
+export LC_CTYPE="${LC_CTYPE:-$LANG}"
+export RDA_TERMINAL_LOCALE="${RDA_TERMINAL_LOCALE:-$LANG}"
+
 {
   echo "[$(date '+%Y-%m-%d %H:%M:%S')] starting macOS service wrapper"
   echo "project_dir=$PROJECT_DIR"
@@ -14,6 +18,8 @@ mkdir -p "$LOG_DIR"
   echo "tmux=$(command -v tmux)"
   echo "host=${RDA_HOST:-127.0.0.1}"
   echo "port=${RDA_PORT:-3000}"
+  echo "lang=$LANG"
+  echo "lc_ctype=$LC_CTYPE"
 } >> "$LOG_DIR/wrapper.log"
 
 exec node "$PROJECT_DIR/src/server.js"

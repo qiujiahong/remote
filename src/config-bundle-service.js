@@ -15,13 +15,15 @@ class ConfigBundleService {
     const selectedSessions = [];
     for (const sessionId of grantedSessionIds) {
       const session = this.sessionManager.getSessionAccess(userId, sessionId).session;
+      const serviceProxies = listSessionServiceProxies(this.db, session.id);
       selectedSessions.push({
         cwd: session.cwd,
         displayName: session.displayName,
-        proxyPath: session.proxyPath || '',
-        proxyPort: session.proxyPort ?? null,
+        proxyPath: serviceProxies[0]?.proxyPath || session.proxyPath || '',
+        proxyPort: serviceProxies[0]?.proxyPort ?? session.proxyPort ?? null,
         runtimeMode: 'tooling',
         shell: session.shell,
+        serviceProxies,
         startupCommand: session.startupCommand || '',
       });
     }
@@ -29,7 +31,7 @@ class ConfigBundleService {
     return {
       app: 'Remote Dev Assistant',
       exportedAt: new Date().toISOString(),
-      schemaVersion: 1,
+      schemaVersion: 2,
       sessions: selectedSessions,
       settings: {
         publicUrlPrefix: this.config.publicUrlPrefix || '',
@@ -52,8 +54,10 @@ class ConfigBundleService {
     const roles = normalizedBundle.roles.map((role) => analyzeRoleConflict(this.db.getRoleByKey(role.key), role));
     const sessions = normalizedBundle.sessions.map((session, index) => {
       const importId = `session-${index + 1}`;
-      const existingByName = this.db.getTerminalSessionByOwnerAndName(userId, session.displayName);
-      const existingByProxy = session.proxyPath ? this.db.getTerminalSessionByProxyPath(session.proxyPath) : null;
+      const existingByName = hydrateSessionWithServiceProxies(
+        this.db.getTerminalSessionByOwnerAndName(userId, session.displayName),
+        this.db,
+      );
       const projectedCwd = projectImportedCwd({
         currentRoot: currentSettings.systemWorkdirRoot,
         importedCwd: session.cwd,
@@ -62,20 +66,20 @@ class ConfigBundleService {
       const identical = existingByName
         ? isSessionEquivalent(existingByName, { ...session, cwd: projectedCwd })
         : false;
-      const proxyPathConflict = existingByProxy
-        && String(existingByProxy.id) !== String(existingByName?.id || '')
-        && !identical;
+      const proxyConflicts = identical
+        ? []
+        : findImportProxyConflicts(session.serviceProxies, this.db, existingByName?.id);
 
       return {
-        action: identical ? 'ignore' : existingByName || proxyPathConflict ? 'skip' : 'create',
+        action: identical ? 'ignore' : existingByName || proxyConflicts.length > 0 ? 'skip' : 'create',
         displayName: session.displayName,
         existingDisplayName: existingByName?.displayName || '',
-        existingProxyPath: proxyPathConflict ? existingByProxy?.proxyPath || session.proxyPath : '',
+        existingProxyPaths: proxyConflicts.map((proxy) => proxy.proxyPath),
         identical,
         importId,
         projectedCwd,
-        proxyPath: session.proxyPath || '',
-        requiresChoice: !identical && Boolean(existingByName || proxyPathConflict),
+        serviceProxies: session.serviceProxies || [],
+        requiresChoice: !identical && Boolean(existingByName || proxyConflicts.length > 0),
       };
     });
 
@@ -162,7 +166,10 @@ class ConfigBundleService {
     for (let index = 0; index < normalizedBundle.sessions.length; index += 1) {
       const importedSession = normalizedBundle.sessions[index];
       const importId = `session-${index + 1}`;
-      const existing = this.db.getTerminalSessionByOwnerAndName(actorUserId, importedSession.displayName);
+      const existing = hydrateSessionWithServiceProxies(
+        this.db.getTerminalSessionByOwnerAndName(actorUserId, importedSession.displayName),
+        this.db,
+      );
       const mappedCwd = projectImportedCwd({
         currentRoot: appliedRoot,
         importedCwd: importedSession.cwd,
@@ -183,21 +190,20 @@ class ConfigBundleService {
       const nextDisplayName = existing && decision === 'copy'
         ? buildNextImportedDisplayName(importedSession.displayName, actorUserId, this.db)
         : importedSession.displayName;
-      const proxyPath = resolveImportProxyPath(importedSession.proxyPath, this.db);
+      const { droppedProxyPaths, serviceProxies } = resolveImportServiceProxies(importedSession.serviceProxies, this.db);
       const created = this.sessionManager.createSession({
         context,
         cwd: mappedCwd,
         displayName: nextDisplayName,
-        proxyPath,
-        proxyPort: proxyPath ? importedSession.proxyPort : null,
         runtimeMode: 'tooling',
         shell: importedSession.shell,
+        serviceProxies,
         startupCommand: importedSession.startupCommand,
         userId: actorUserId,
       });
       sessionResults.push({
         action: existing ? 'copy' : 'create',
-        adjustedProxyPath: proxyPath !== (importedSession.proxyPath || '') ? proxyPath : '',
+        adjustedProxyPaths: droppedProxyPaths,
         displayName: created.displayName,
         importId,
       });
@@ -229,7 +235,7 @@ class ConfigBundleService {
 function normalizeBundle(bundle) {
   const raw = (bundle && typeof bundle === 'object') ? bundle : {};
   return {
-    schemaVersion: Number(raw.schemaVersion || raw.version || 1),
+    schemaVersion: Number(raw.schemaVersion || raw.version || 2),
     sessions: normalizeImportedSessions(raw.sessions),
     settings: {
       publicUrlPrefix: String(raw.settings?.publicUrlPrefix || raw.systemSettings?.publicUrlPrefix || '').trim(),
@@ -251,18 +257,47 @@ function normalizeImportedRoles(input) {
 
 function normalizeImportedSessions(input) {
   return (Array.isArray(input) ? input : [])
-    .map((session) => ({
-      cwd: path.resolve(String(session?.cwd || '/')),
-      displayName: String(session?.displayName || '').trim(),
-      proxyPath: String(session?.proxyPath || '').trim(),
-      proxyPort: session?.proxyPort === null || session?.proxyPort === undefined || session?.proxyPort === ''
-        ? null
-        : Number.parseInt(session.proxyPort, 10),
-      runtimeMode: 'tooling',
-      shell: String(session?.shell || '/bin/zsh').trim() || '/bin/zsh',
-      startupCommand: String(session?.startupCommand || ''),
-    }))
+    .map((session) => {
+      const serviceProxies = normalizeImportedServiceProxies(session);
+      return {
+        cwd: path.resolve(String(session?.cwd || '/')),
+        displayName: String(session?.displayName || '').trim(),
+        proxyPath: serviceProxies[0]?.proxyPath || '',
+        proxyPort: serviceProxies[0]?.proxyPort ?? null,
+        runtimeMode: 'tooling',
+        shell: String(session?.shell || '/bin/zsh').trim() || '/bin/zsh',
+        serviceProxies,
+        startupCommand: String(session?.startupCommand || ''),
+      };
+    })
     .filter((session) => session.displayName);
+}
+
+function normalizeImportedServiceProxies(session) {
+  const rawList = Array.isArray(session?.serviceProxies) && session.serviceProxies.length > 0
+    ? session.serviceProxies
+    : ((session?.proxyPath || session?.proxyPort)
+      ? [{ proxyPath: session.proxyPath, proxyPort: session.proxyPort }]
+      : []);
+  const seenPaths = new Set();
+  const normalized = [];
+  for (const proxy of rawList) {
+    const proxyPath = normalizeImportedProxyPath(proxy?.proxyPath);
+    const proxyPort = normalizeImportedProxyPort(proxy?.proxyPort);
+    if (!proxyPath && proxyPort === null) {
+      continue;
+    }
+    if (!proxyPath || proxyPort === null) {
+      continue;
+    }
+    const key = proxyPath.toLowerCase();
+    if (seenPaths.has(key)) {
+      continue;
+    }
+    seenPaths.add(key);
+    normalized.push({ proxyPath, proxyPort });
+  }
+  return normalized;
 }
 
 function normalizeImportRoleKey(key) {
@@ -322,8 +357,8 @@ function isSessionEquivalent(existingSession, importedSession) {
     && path.resolve(String(existingSession.cwd || '/')) === path.resolve(String(importedSession.cwd || '/'))
     && String(existingSession.shell || '') === String(importedSession.shell || '')
     && String(existingSession.startupCommand || '') === String(importedSession.startupCommand || '')
-    && String(existingSession.proxyPath || '') === String(importedSession.proxyPath || '')
-    && Number(existingSession.proxyPort || 0) === Number(importedSession.proxyPort || 0);
+    && JSON.stringify(normalizeComparableServiceProxies(existingSession.serviceProxies, existingSession))
+      === JSON.stringify(normalizeComparableServiceProxies(importedSession.serviceProxies, importedSession));
 }
 
 function buildNextImportedDisplayName(baseName, userId, db) {
@@ -337,12 +372,108 @@ function buildNextImportedDisplayName(baseName, userId, db) {
   return candidate;
 }
 
-function resolveImportProxyPath(proxyPath, db) {
-  const rawPath = String(proxyPath || '').trim();
-  if (!rawPath) {
+function resolveImportServiceProxies(serviceProxies, db) {
+  const nextServiceProxies = [];
+  const droppedProxyPaths = [];
+  const seenPaths = new Set();
+  for (const proxy of Array.isArray(serviceProxies) ? serviceProxies : []) {
+    const proxyPath = normalizeImportedProxyPath(proxy?.proxyPath);
+    const proxyPort = normalizeImportedProxyPort(proxy?.proxyPort);
+    if (!proxyPath || proxyPort === null) {
+      continue;
+    }
+    const key = proxyPath.toLowerCase();
+    if (seenPaths.has(key) || db.getTerminalServiceProxyByPath(proxyPath)) {
+      droppedProxyPaths.push(proxyPath);
+      continue;
+    }
+    seenPaths.add(key);
+    nextServiceProxies.push({ proxyPath, proxyPort });
+  }
+  return {
+    droppedProxyPaths,
+    serviceProxies: nextServiceProxies,
+  };
+}
+
+function listSessionServiceProxies(db, sessionId) {
+  return db.listTerminalServiceProxiesForSession(sessionId)
+    .map((proxy) => ({
+      proxyPath: proxy.proxyPath,
+      proxyPort: proxy.proxyPort,
+    }));
+}
+
+function hydrateSessionWithServiceProxies(session, db) {
+  if (!session) {
+    return null;
+  }
+  const serviceProxies = listSessionServiceProxies(db, session.id);
+  return {
+    ...session,
+    proxyPath: session.proxyPath || serviceProxies[0]?.proxyPath || '',
+    proxyPort: session.proxyPort ?? serviceProxies[0]?.proxyPort ?? null,
+    serviceProxies,
+  };
+}
+
+function findImportProxyConflicts(serviceProxies, db, excludeSessionId = null) {
+  const conflicts = [];
+  const seenPaths = new Set();
+  for (const proxy of Array.isArray(serviceProxies) ? serviceProxies : []) {
+    const proxyPath = normalizeImportedProxyPath(proxy?.proxyPath);
+    if (!proxyPath || seenPaths.has(proxyPath.toLowerCase())) {
+      continue;
+    }
+    seenPaths.add(proxyPath.toLowerCase());
+    const existing = db.getTerminalServiceProxyByPath(proxyPath);
+    if (!existing) {
+      continue;
+    }
+    if (String(existing.terminalSessionId || existing.sessionId || '') === String(excludeSessionId || '')) {
+      continue;
+    }
+    conflicts.push({
+      proxyPath,
+      proxyPort: existing.proxyPort,
+      terminalSessionId: existing.terminalSessionId || existing.sessionId,
+    });
+  }
+  return conflicts;
+}
+
+function normalizeComparableServiceProxies(serviceProxies, legacySession = {}) {
+  if (Array.isArray(serviceProxies) && serviceProxies.length > 0) {
+    return serviceProxies.map((proxy) => ({
+      proxyPath: normalizeImportedProxyPath(proxy?.proxyPath),
+      proxyPort: normalizeImportedProxyPort(proxy?.proxyPort),
+    }));
+  }
+  if (legacySession.proxyPath || legacySession.proxyPort) {
+    return [{
+      proxyPath: normalizeImportedProxyPath(legacySession.proxyPath),
+      proxyPort: normalizeImportedProxyPort(legacySession.proxyPort),
+    }];
+  }
+  return [];
+}
+
+function normalizeImportedProxyPath(value) {
+  const raw = String(value || '').trim();
+  if (!raw) {
     return '';
   }
-  return db.getTerminalSessionByProxyPath(rawPath) ? '' : rawPath;
+  return (raw.startsWith('/') ? raw : `/${raw}`)
+    .replace(/\/{2,}/g, '/')
+    .replace(/\/+$/, '') || '/';
+}
+
+function normalizeImportedProxyPort(value) {
+  if (value === null || value === undefined || value === '') {
+    return null;
+  }
+  const parsed = Number.parseInt(String(value), 10);
+  return Number.isInteger(parsed) ? parsed : null;
 }
 
 module.exports = {

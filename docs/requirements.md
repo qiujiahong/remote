@@ -244,6 +244,16 @@
 - [workspace_proxy_transfer_and_system_config_refinement_20260404_145136.md](./achieved_tasks/workspace_proxy_transfer_and_system_config_refinement_20260404_145136.md)
 - [workspace_capability_refresh_20260404_161314.md](./achieved_tasks/workspace_capability_refresh_20260404_161314.md)
 - [role_based_access_import_export_and_prd_delivery_20260404_170112.md](./achieved_tasks/role_based_access_import_export_and_prd_delivery_20260404_170112.md)
+- [multi_service_proxy_configs_20260404_193000.md](./achieved_tasks/multi_service_proxy_configs_20260404_193000.md)
+- [prd_terminal_utf8_locale_fix_20260404_194600.md](./achieved_tasks/prd_terminal_utf8_locale_fix_20260404_194600.md)
+- [publish_production_skill_20260404_200537.md](./achieved_tasks/publish_production_skill_20260404_200537.md)
+- [settings_sidebar_catalyst_refresh_20260404_201103.md](./achieved_tasks/settings_sidebar_catalyst_refresh_20260404_201103.md)
+- [settings_sidebar_settings_page_alignment_20260404_203751.md](./achieved_tasks/settings_sidebar_settings_page_alignment_20260404_203751.md)
+- [role_member_and_permission_console_refactor_20260404_204655.md](./achieved_tasks/role_member_and_permission_console_refactor_20260404_204655.md)
+- [member_role_assignment_support_20260404_215117.md](./achieved_tasks/member_role_assignment_support_20260404_215117.md)
+- [settings_console_header_and_role_member_fix_20260404_220146.md](./achieved_tasks/settings_console_header_and_role_member_fix_20260404_220146.md)
+- [multi_role_user_edit_and_settings_menu_refinement_20260404_221444.md](./achieved_tasks/multi_role_user_edit_and_settings_menu_refinement_20260404_221444.md)
+- [user_delete_entry_and_secondary_button_refinement_20260404_233825.md](./achieved_tasks/user_delete_entry_and_secondary_button_refinement_20260404_233825.md)
 
 ### 8.3 当前阶段进度
 
@@ -263,6 +273,17 @@
 - `TASK-025` 已补齐终端快捷上传下载、顶部 VS Code 打开当前目录、会话级开发代理，以及系统配置中心里的系统配置页与搜索式权限选人入口
 - `TASK-026` 已修复工作台动作区能力刷新与终端快捷命令识别链路；顶部按钮现按当前会话即时刷新，`u` / `d <path>` 不再被终端控制序列污染
 - `TASK-027` 已补齐角色模型、随机强密码新建用户、配置导出导入预览、全屏终端配置和 PRD 发布约定；系统配置现支持角色配置与环境迁移
+- `TASK-028` 已把单会话单代理扩展为多服务代理配置，终端配置现支持添加多条代理路径与端口，顶部代理地址会按当前会话展示列表，并修复根路径代理入口复用登录态
+- `TASK-029` 已修复 PRD 终端中文乱码：`launchd`、tmux 新会话和受控 shell 现统一显式注入 UTF-8 locale，即使宿主缺少 `LANG/LC_*` 也可正确处理中文
+- `TASK-030` 已整理仓库内 `publish-production` skill，明确当前 mac 主机 `10002` + `launchd` 的 PRD 发布、验证与排障流程
+- `TASK-031` 已按 Tailwind UI Catalyst 风格收口系统配置侧栏，系统配置中心左侧菜单现采用更轻量的分组导航、统一线性图标和更克制的选中态
+- `TASK-032` 已继续按 Catalyst settings 页面收口系统配置菜单，侧栏现更接近应用内页导航列表，品牌区与菜单项密度进一步压缩
+- `TASK-033` 已把系统配置中的用户、角色、权限三块重构为“用户管理 / 角色管理 / 权限管理”，并补齐角色成员编辑、按角色权限管理及系统配置内部按钮视觉收口
+- `TASK-034` 已补齐 `member` 角色在角色管理中的加人能力，编辑成员角色时现可把其他角色用户加入成员角色，同时保持 `admin` 不可修改和成员角色不出现无归属移出
+- `TASK-035` 已删除系统配置主内容区顶部重复页头，并把“返回工作台”收口到侧栏底部；角色编辑中的 `member` 候选区现只展示可追加的其他角色用户，保存时也会正确同步成员变更
+- `TASK-036` 已把用户模型扩展为多角色归属，除 `admin` 用户外其他用户都可编辑且支持多选角色；角色管理中的成员列表现可直接为当前角色添加或移除用户；系统配置左侧菜单未选中态背景也已调浅并更贴近侧栏底色
+- `TASK-037` 已把权限管理重构为“菜单权限 / 工作台权限 / 工作台内终端会话权限”三层结构；上半区按角色配置菜单与工作台全局权限，下半区按用户展示终端会话列表并维护逐会话 ACL；系统配置左侧菜单配色也已重新设计
+- `TASK-038` 已在用户管理列表补齐直接删除入口，非 `admin` 用户可直接从列表删除；`button.secondary` 也已收口为更轻的透明白底样式
 - 当前活动任务扩展为 `TASK-008` 到 `TASK-011`，覆盖跨平台验证、现状差距分析、验证矩阵整理和文档收口
 - `TASK-008` 仍阻塞于 Linux / WSL 实机环境缺失，`TASK-009` 到 `TASK-011` 用于先完成分析与交付准备
 

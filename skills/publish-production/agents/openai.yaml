@@ -1,0 +1,4 @@
+interface:
+  display_name: "Publish Production"
+  short_description: "Publish this repo to the live mac host"
+  default_prompt: "Use $publish-production to deploy this repository to the current mac production environment and verify the live service."

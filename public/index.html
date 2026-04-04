@@ -80,7 +80,7 @@
               </div>
             </div>
             <div class="workspace-actions">
-              <a id="proxy-url-link" class="status-pill proxy-url-link hidden" href="#" target="_blank" rel="noreferrer noopener">—</a>
+              <div id="proxy-url-link" class="proxy-url-list hidden"></div>
               <button id="open-workspace-editor-button" class="secondary">VS Code 打开</button>
               <button id="terminal-mode-button" type="button" class="secondary mode-button active">终端模式</button>
               <button id="file-mode-button" type="button" class="secondary mode-button">文件模式</button>
@@ -153,80 +153,121 @@
     <dialog id="settings-modal" class="session-modal settings-modal">
       <div class="settings-shell">
         <aside class="settings-sidebar-panel">
-          <div class="brand-shell settings-brand">
-            <img src="logo.svg" alt="RDA" class="brand-logo">
-            <div>
-              <span class="brand-kicker">Control Center</span>
-              <h3>系统配置</h3>
+          <div class="settings-sidebar-surface">
+            <div class="settings-sidebar-header">
+              <div class="brand-shell settings-brand">
+                <div class="settings-brand-mark">
+                  <img src="logo.svg" alt="RDA" class="brand-logo">
+                </div>
+                <div class="settings-brand-copy">
+                  <span class="brand-kicker">Remote Dev Assistant</span>
+                  <h3>系统配置</h3>
+                </div>
+              </div>
+              <p class="settings-sidebar-copy">Settings</p>
+            </div>
+            <nav class="settings-nav" aria-label="系统配置菜单">
+              <div class="settings-nav-group">
+                <p class="settings-nav-group-title">Workspace</p>
+                <button data-settings-tab="overview" type="button" class="secondary settings-tab active">
+                  <span class="settings-tab-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none">
+                      <path d="M3.75 12 12 4.5 20.25 12"></path>
+                      <path d="M6.75 9.75v8.25a.75.75 0 0 0 .75.75h3.75v-4.5h1.5v4.5h3.75a.75.75 0 0 0 .75-.75V9.75"></path>
+                    </svg>
+                  </span>
+                  <span class="settings-tab-copy">
+                    <strong>系统介绍</strong>
+                  </span>
+                </button>
+                <button data-settings-tab="system" type="button" class="secondary settings-tab">
+                  <span class="settings-tab-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none">
+                      <path d="M6.75 4.5v4.5"></path>
+                      <path d="M6.75 13.5v6"></path>
+                      <path d="M17.25 4.5v7.5"></path>
+                      <path d="M17.25 16.5v3"></path>
+                      <path d="M3.75 9h6"></path>
+                      <path d="M14.25 12h6"></path>
+                      <path d="M6.75 13.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z"></path>
+                      <path d="M17.25 16.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z"></path>
+                    </svg>
+                  </span>
+                  <span class="settings-tab-copy">
+                    <strong>系统配置</strong>
+                  </span>
+                </button>
+              </div>
+              <div class="settings-nav-group">
+                <p class="settings-nav-group-title">Access</p>
+                <button data-settings-tab="profile" type="button" class="secondary settings-tab">
+                  <span class="settings-tab-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none">
+                      <path d="M15.75 6.75a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0Z"></path>
+                      <path d="M4.5 19.5a7.5 7.5 0 0 1 15 0"></path>
+                    </svg>
+                  </span>
+                  <span class="settings-tab-copy">
+                    <strong>我的信息</strong>
+                  </span>
+                </button>
+                <button data-settings-tab="users" type="button" class="secondary settings-tab">
+                  <span class="settings-tab-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none">
+                      <path d="M15 7.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"></path>
+                      <path d="M4.5 19.5a7.5 7.5 0 0 1 15 0"></path>
+                      <path d="M17.25 8.25a2.25 2.25 0 1 0 0-4.5"></path>
+                      <path d="M19.5 19.5a5.25 5.25 0 0 0-2.707-4.59"></path>
+                    </svg>
+                  </span>
+                  <span class="settings-tab-copy">
+                    <strong>用户管理</strong>
+                  </span>
+                </button>
+                <button data-settings-tab="roles" type="button" class="secondary settings-tab">
+                  <span class="settings-tab-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none">
+                      <path d="M12 3.75 5.25 6.75v4.5c0 4.73 2.63 7.36 6.75 8.55 4.12-1.19 6.75-3.82 6.75-8.55v-4.5L12 3.75Z"></path>
+                      <path d="m9.75 12 1.5 1.5 3-3"></path>
+                    </svg>
+                  </span>
+                  <span class="settings-tab-copy">
+                    <strong>角色管理</strong>
+                  </span>
+                </button>
+                <button data-settings-tab="permissions" type="button" class="secondary settings-tab">
+                  <span class="settings-tab-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none">
+                      <path d="M7.5 10.5V8.25a4.5 4.5 0 0 1 9 0v2.25"></path>
+                      <path d="M6.75 10.5h10.5a.75.75 0 0 1 .75.75v7.5a.75.75 0 0 1-.75.75H6.75a.75.75 0 0 1-.75-.75v-7.5a.75.75 0 0 1 .75-.75Z"></path>
+                      <path d="M12 14.25v2.25"></path>
+                    </svg>
+                  </span>
+                  <span class="settings-tab-copy">
+                    <strong>权限管理</strong>
+                  </span>
+                </button>
+                <button data-settings-tab="audit" type="button" class="secondary settings-tab">
+                  <span class="settings-tab-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none">
+                      <path d="M10.5 6.75v5.25l3 3"></path>
+                      <path d="M21 12a8.25 8.25 0 1 1-16.5 0 8.25 8.25 0 0 1 16.5 0Z"></path>
+                    </svg>
+                  </span>
+                  <span class="settings-tab-copy">
+                    <strong>审计日志</strong>
+                  </span>
+                </button>
+              </div>
+            </nav>
+            <div class="settings-sidebar-footer">
+              <button id="settings-close" type="button" class="secondary settings-sidebar-close">返回工作台</button>
+              <span>Control Console</span>
+              <small>Local-first workspace administration</small>
             </div>
           </div>
-          <p class="settings-sidebar-copy">统一管理账号、权限矩阵、审计轨迹与本机开发能力。</p>
-          <nav class="settings-nav">
-            <div class="settings-nav-group">
-              <p class="settings-nav-group-title">Workspace</p>
-              <button data-settings-tab="overview" type="button" class="secondary settings-tab active">
-                <span class="settings-tab-icon">◎</span>
-                <span class="settings-tab-copy">
-                  <strong>系统介绍</strong>
-                  <small>运行概况与能力边界</small>
-                </span>
-              </button>
-              <button data-settings-tab="system" type="button" class="secondary settings-tab">
-                <span class="settings-tab-icon">◌</span>
-                <span class="settings-tab-copy">
-                  <strong>系统配置</strong>
-                  <small>地址、根目录与迁移</small>
-                </span>
-              </button>
-            </div>
-            <div class="settings-nav-group">
-              <p class="settings-nav-group-title">Access</p>
-              <button data-settings-tab="profile" type="button" class="secondary settings-tab">
-                <span class="settings-tab-icon">◍</span>
-                <span class="settings-tab-copy">
-                  <strong>我的信息</strong>
-                  <small>当前账号与密码</small>
-                </span>
-              </button>
-              <button data-settings-tab="users" type="button" class="secondary settings-tab">
-                <span class="settings-tab-icon">◈</span>
-                <span class="settings-tab-copy">
-                  <strong>用户目录</strong>
-                  <small>分页管理用户</small>
-                </span>
-              </button>
-              <button data-settings-tab="roles" type="button" class="secondary settings-tab">
-                <span class="settings-tab-icon">◐</span>
-                <span class="settings-tab-copy">
-                  <strong>角色配置</strong>
-                  <small>按角色定义权限</small>
-                </span>
-              </button>
-              <button data-settings-tab="permissions" type="button" class="secondary settings-tab">
-                <span class="settings-tab-icon">◒</span>
-                <span class="settings-tab-copy">
-                  <strong>权限配置</strong>
-                  <small>终端访问授权</small>
-                </span>
-              </button>
-              <button data-settings-tab="audit" type="button" class="secondary settings-tab">
-                <span class="settings-tab-icon">◓</span>
-                <span class="settings-tab-copy">
-                  <strong>审计日志</strong>
-                  <small>认证与变更轨迹</small>
-                </span>
-              </button>
-            </div>
-          </nav>
         </aside>
         <div class="settings-main-panel">
-          <div class="session-modal-header settings-header">
-            <div>
-              <span class="brand-kicker">System Configuration</span>
-              <h3>系统配置中心</h3>
-            </div>
-            <button id="settings-close-top" type="button" class="secondary">返回工作台</button>
-          </div>
           <div class="settings-pages">
             <section id="settings-page-overview" class="settings-page">
               <div class="settings-block intro-hero">
@@ -348,7 +389,6 @@
                 </div>
 
                 <div class="session-modal-actions">
-                  <button id="settings-close" type="button" class="secondary">返回工作台</button>
                   <button id="profile-submit" type="submit">保存我的信息</button>
                 </div>
               </form>
@@ -358,8 +398,8 @@
               <div class="settings-block user-directory-card">
                 <div class="settings-panel-toolbar">
                   <div>
-                    <span class="brand-kicker">User Directory</span>
-                    <h4>用户目录</h4>
+                    <span class="brand-kicker">User Management</span>
+                    <h4>用户管理</h4>
                     <p class="session-meta">管理员账号固定拥有全量权限，不可在这里编辑或删除。</p>
                   </div>
                   <div class="settings-toolbar-actions">
@@ -384,9 +424,9 @@
               <div class="settings-block user-directory-card">
                 <div class="settings-panel-toolbar">
                   <div>
-                    <span class="brand-kicker">Role Directory</span>
-                    <h4>角色配置</h4>
-                    <p class="session-meta">管理员角色固定全量权限；成员角色和自定义角色可按角色统一配置权限。</p>
+                    <span class="brand-kicker">Role Management</span>
+                    <h4>角色管理</h4>
+                    <p class="session-meta">维护角色名称、角色成员与角色对应的权限入口。</p>
                   </div>
                   <div class="settings-toolbar-actions">
                     <p id="role-management-status" class="settings-inline-status"></p>
@@ -398,28 +438,42 @@
             </section>
 
             <section id="settings-page-permissions" class="settings-page hidden">
-              <form id="permission-form" class="settings-form">
-                <div class="settings-search-shell settings-search-shell-inline">
-                  <span>搜索用户</span>
-                  <div class="user-picker-shell">
-                    <div id="permissions-user-chip-list" class="user-chip-list"></div>
-                    <input id="permissions-user-search" type="search" placeholder="输入用户名后选择">
+              <div class="permission-stack">
+                <form id="permission-form" class="settings-form">
+                  <div class="settings-block user-directory-card">
+                    <div class="settings-panel-toolbar">
+                      <div>
+                        <span class="brand-kicker">Workspace & Menu Permission Management</span>
+                        <h4>菜单与工作台权限</h4>
+                        <p class="session-meta">按角色配置菜单权限和工作台全局权限；具体终端会话权限在下方单独配置。</p>
+                      </div>
+                      <div class="settings-toolbar-actions">
+                        <p id="permission-management-status" class="settings-inline-status"></p>
+                        <button id="permission-save" type="submit">保存工作台权限</button>
+                      </div>
+                    </div>
+                    <div id="permission-role-list" class="settings-role-switch-list"></div>
+                    <div id="permission-grid" class="permission-grid"></div>
                   </div>
-                  <div id="permissions-user-results" class="user-search-results"></div>
-                </div>
-                <p id="permission-management-status" class="session-meta"></p>
-                <div class="settings-block">
-                  <div class="settings-block-header">
-                    <h4>终端访问授权</h4>
-                    <p class="session-meta">按用户配置该用户能访问哪些终端，以及每个终端的终端/文件明细权限。</p>
+                </form>
+                <form id="terminal-access-form" class="settings-form">
+                  <div class="settings-block user-directory-card">
+                    <div class="settings-panel-toolbar">
+                      <div>
+                        <span class="brand-kicker">Terminal Session ACL</span>
+                        <h4>终端会话权限</h4>
+                        <p class="session-meta">按用户查看终端会话列表，并为每个会话配置细粒度访问权限。</p>
+                      </div>
+                      <div class="settings-toolbar-actions">
+                        <p id="terminal-access-status" class="settings-inline-status"></p>
+                        <button id="terminal-access-save" type="submit">保存会话权限</button>
+                      </div>
+                    </div>
+                    <div id="terminal-access-user-list" class="settings-role-switch-list"></div>
+                    <div id="terminal-access-grid" class="terminal-access-grid"></div>
                   </div>
-                  <div id="permission-grid" class="permission-grid"></div>
-                  <div id="terminal-access-grid" class="terminal-access-grid"></div>
-                </div>
-                <div class="session-modal-actions">
-                  <button id="permission-save" type="submit">保存权限</button>
-                </div>
-              </form>
+                </form>
+              </div>
             </section>
 
             <section id="settings-page-audit" class="settings-page hidden">
@@ -476,17 +530,11 @@
           <section class="settings-block">
             <div class="settings-block-header">
               <h4>服务代理</h4>
-              <p class="session-meta">可选。为当前终端绑定开发服务端口和对外代理路径。</p>
+              <p class="session-meta">可选。为当前终端添加一条或多条开发服务代理路径。</p>
             </div>
-            <div class="proxy-config-grid">
-              <label>
-                代理端口
-                <input id="config-proxy-port" name="proxyPort" type="number" min="1" max="65535" placeholder="例如 9001">
-              </label>
-              <label>
-                代理路径
-                <input id="config-proxy-path" name="proxyPath" type="text" placeholder="/hello">
-              </label>
+            <div id="service-proxy-list" class="service-proxy-list"></div>
+            <div class="service-proxy-actions">
+              <button id="service-proxy-add" type="button" class="secondary">添加代理</button>
             </div>
           </section>
         </div>
@@ -525,8 +573,8 @@
           <input id="user-editor-username" name="username" type="text" autocomplete="off" required>
         </label>
         <label>
-          角色
-          <select id="user-editor-role" name="role">
+          角色（可多选）
+          <select id="user-editor-role" name="roles" multiple size="6" class="settings-multiselect">
           </select>
         </label>
         <label>
@@ -565,10 +613,10 @@
         </label>
         <div class="settings-block">
           <div class="settings-block-header">
-            <h4>角色权限</h4>
-            <p class="session-meta">管理员角色固定全量权限；其他角色在这里定义全局权限模板。</p>
+            <h4>角色成员</h4>
+            <p id="role-editor-member-hint" class="session-meta">可直接把用户加入当前角色；移出自定义角色的用户会自动回到成员角色。</p>
           </div>
-          <div id="role-editor-permission-grid" class="permission-grid"></div>
+          <div id="role-editor-member-grid" class="role-member-grid"></div>
         </div>
         <p id="role-editor-status" class="session-meta"></p>
         <div class="session-modal-actions">

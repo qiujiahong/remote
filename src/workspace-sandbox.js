@@ -76,6 +76,8 @@ function prepareWorkspaceSandbox({ config, sessionId, shellPath, runtimeMode = '
   return {
     command: launcherPath,
     environment: {
+      LANG: config.terminalLocale || process.env.LANG || 'en_US.UTF-8',
+      LC_CTYPE: config.terminalLocale || process.env.LC_CTYPE || process.env.LANG || 'en_US.UTF-8',
       RDA_WORKSPACE_HOME: runtimeMode === 'tooling'
         ? path.resolve(process.env.HOME || os.homedir() || workspaceRoot)
         : workspaceRoot,
@@ -191,6 +193,8 @@ mkdir -p "$RDA_WORKSPACE_TMPDIR"
 export HOME="$RDA_WORKSPACE_HOME"
 export TMPDIR="$RDA_WORKSPACE_TMPDIR"
 export HISTFILE="$RDA_WORKSPACE_TMPDIR/.shell_history"
+export LANG="\${LANG:-en_US.UTF-8}"
+export LC_CTYPE="\${LC_CTYPE:-$LANG}"
 export XDG_CACHE_HOME="$RDA_WORKSPACE_TMPDIR/xdg-cache"
 export XDG_CONFIG_HOME="$RDA_WORKSPACE_TMPDIR/xdg-config"
 export ZDOTDIR="$RDA_WORKSPACE_ZDOTDIR"

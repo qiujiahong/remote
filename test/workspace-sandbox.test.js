@@ -1,10 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const {
   buildBashRc,
   buildFishRc,
   buildLauncherScript,
   buildZshRc,
+  prepareWorkspaceSandbox,
 } = require('../src/workspace-sandbox');
 
 test('zsh workspace rc guards cd-like commands at the workspace boundary', () => {
@@ -46,6 +50,8 @@ test('launcher script wires shell rc files into sandboxed shells', () => {
   assert.match(script, /RDA_WORKSPACE_ZDOTDIR/);
   assert.match(script, /NO_GLOBAL_RCS/);
   assert.match(script, /--rcfile "\$RDA_WORKSPACE_BASH_RC" -i/);
+  assert.match(script, /export LANG="\$\{LANG:-en_US\.UTF-8\}"/);
+  assert.match(script, /export LC_CTYPE="\$\{LC_CTYPE:-\$LANG\}"/);
 });
 
 test('sandbox profile enables system network helpers for CLI tooling', () => {
@@ -55,4 +61,31 @@ test('sandbox profile enables system network helpers for CLI tooling', () => {
     workspaceRoot: '/tmp/workspace',
   });
   assert.match(profile, /\(system-network\)/);
+});
+
+test('prepareWorkspaceSandbox injects UTF-8 locale environment for shells', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rda-workspace-locale-'));
+  const runtimeDir = path.join(root, 'runtime');
+  const workspaceRoot = path.join(root, 'workspace');
+  fs.mkdirSync(workspaceRoot, { recursive: true });
+
+  try {
+    const sandbox = prepareWorkspaceSandbox({
+      config: {
+        runtimeDir,
+        terminalLocale: 'en_US.UTF-8',
+        workspaceSandboxBinary: '/usr/bin/false',
+        workspaceSandboxEnabled: false,
+      },
+      runtimeMode: 'tooling',
+      sessionId: 'session-locale',
+      shellPath: '/bin/zsh',
+      workspaceRoot,
+    });
+
+    assert.equal(sandbox.environment.LANG, 'en_US.UTF-8');
+    assert.equal(sandbox.environment.LC_CTYPE, 'en_US.UTF-8');
+  } finally {
+    fs.rmSync(root, { force: true, recursive: true });
+  }
 });

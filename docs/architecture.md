@@ -307,6 +307,17 @@
 | `TASK-025` | 工作台代理、传输与系统配置交互收口 | 已归档 | Web App, File API, Session Manager, Runtime Routing, Auth Console | [workspace_proxy_transfer_and_system_config_refinement_20260404_145136.md](./achieved_tasks/workspace_proxy_transfer_and_system_config_refinement_20260404_145136.md) |
 | `TASK-026` | 工作台上下文能力刷新与快捷命令缓冲修复 | 已归档 | Web App, Terminal Input Tracking, Workspace Context | [workspace_capability_refresh_20260404_161314.md](./achieved_tasks/workspace_capability_refresh_20260404_161314.md) |
 | `TASK-027` | 角色权限、配置迁移与 PRD 发布约束收口 | 已归档 | Auth Service, Role Model, Config Bundle Import/Export, Web App, Packaging | [role_based_access_import_export_and_prd_delivery_20260404_170112.md](./achieved_tasks/role_based_access_import_export_and_prd_delivery_20260404_170112.md) |
+| `TASK-028` | 多服务代理配置扩展 | 已归档 | Web App, Session Manager, Proxy Routing, Config Bundle Import/Export | [multi_service_proxy_configs_20260404_193000.md](./achieved_tasks/multi_service_proxy_configs_20260404_193000.md) |
+| `TASK-029` | PRD 终端 UTF-8 Locale 修复 | 已归档 | Deployment Runtime, Tmux Adapter, Workspace Sandbox | [prd_terminal_utf8_locale_fix_20260404_194600.md](./achieved_tasks/prd_terminal_utf8_locale_fix_20260404_194600.md) |
+| `TASK-030` | 发布生产 Skill 整理 | 已归档 | Delivery Method, Deployment Handoff | [publish_production_skill_20260404_200537.md](./achieved_tasks/publish_production_skill_20260404_200537.md) |
+| `TASK-031` | 系统配置侧栏 Catalyst 风格收口 | 已归档 | Web App, Auth Console UX | [settings_sidebar_catalyst_refresh_20260404_201103.md](./achieved_tasks/settings_sidebar_catalyst_refresh_20260404_201103.md) |
+| `TASK-032` | 系统配置菜单 Settings 页对齐 | 已归档 | Web App, Auth Console UX | [settings_sidebar_settings_page_alignment_20260404_203751.md](./achieved_tasks/settings_sidebar_settings_page_alignment_20260404_203751.md) |
+| `TASK-033` | 角色成员与权限管理台重构 | 已归档 | Web App, Auth Service, Role Model, Auth Console UX | [role_member_and_permission_console_refactor_20260404_204655.md](./achieved_tasks/role_member_and_permission_console_refactor_20260404_204655.md) |
+| `TASK-034` | 成员角色添加用户支持 | 已归档 | Web App, Auth Service, Role Model | [member_role_assignment_support_20260404_215117.md](./achieved_tasks/member_role_assignment_support_20260404_215117.md) |
+| `TASK-035` | 系统配置页头与角色成员交互修复 | 已归档 | Web App, Auth Console UX | [settings_console_header_and_role_member_fix_20260404_220146.md](./achieved_tasks/settings_console_header_and_role_member_fix_20260404_220146.md) |
+| `TASK-036` | 多角色用户编辑与系统配置菜单收口 | 已归档 | Web App, Auth Service, Role Model, Auth Console UX | [multi_role_user_edit_and_settings_menu_refinement_20260404_221444.md](./achieved_tasks/multi_role_user_edit_and_settings_menu_refinement_20260404_221444.md) |
+| `TASK-037` | 权限管理三层权限梳理与系统配置菜单配色重设 | 已归档 | Web App, Auth Console UX, Terminal ACL | [permission_console_workspace_and_terminal_acl_20260404_224921.md](./achieved_tasks/permission_console_workspace_and_terminal_acl_20260404_224921.md) |
+| `TASK-038` | 用户列表删除入口与次级按钮视觉收口 | 已归档 | Web App, Auth Console UX | [user_delete_entry_and_secondary_button_refinement_20260404_233825.md](./achieved_tasks/user_delete_entry_and_secondary_button_refinement_20260404_233825.md) |
 
 ## 13. 当前阶段范围
 
@@ -339,7 +350,11 @@
 - 当前实现已补齐终端快捷上传下载、顶部基于实时目录的 `VS Code 打开`、会话级开发代理，以及系统配置中心内的系统配置页与搜索式权限选人入口
 - 当前实现已修复工作台动作区上下文刷新与快捷命令缓冲污染问题；顶部按钮会随当前会话即时刷新，`u` / `d <path>` 不再受 `xterm` 控制序列干扰
 - 当前实现已补齐角色模型、随机强密码新建用户、配置导出导入预览、全屏终端配置和 PRD 发布约定；系统配置现支持角色配置与环境迁移
+- 当前实现已把开发服务代理扩展为单会话多条代理配置，代理路径集合通过独立数据模型管理，顶部代理地址按当前会话展示列表，并修复根路径代理入口沿用登录态
+- 当前 PRD 发布链路已补齐 UTF-8 locale 注入；`launchd` 启动服务、tmux 新会话和受控 shell 都会显式携带 UTF-8 locale，避免中文乱码
+- 当前仓库已补充 `publish-production` skill，用于把“发布”语义收口到当前 mac 主机、`launchd`、端口 `10002` 的标准操作
 - 当前 macOS 实现已修复 `cd ..` 越过工作目录根后导致真实 cwd 失效的问题
+- 当前用户管理列表已补齐直接删除入口，非 `admin` 用户无需进入编辑弹窗即可删除；系统配置内普通次级按钮也已统一为轻量透明底色
 - 当前工作阶段已从核心实现切换为分析、验证与交付收口
 - Linux / WSL 的实机部署验证仍待完成，验证矩阵和文档收口作为并行工作推进
 

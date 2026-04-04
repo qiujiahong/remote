@@ -20,6 +20,12 @@
       <string>__PATH__</string>
       <key>NODE_ENV</key>
       <string>production</string>
+      <key>LANG</key>
+      <string>en_US.UTF-8</string>
+      <key>LC_CTYPE</key>
+      <string>en_US.UTF-8</string>
+      <key>RDA_TERMINAL_LOCALE</key>
+      <string>en_US.UTF-8</string>
       <key>RDA_HOST</key>
       <string>127.0.0.1</string>
       <key>RDA_PORT</key>

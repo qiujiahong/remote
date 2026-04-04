@@ -10,9 +10,13 @@ const {
   defaultPermissionsForRole,
   normalizePermissions,
   parsePermissionsJson,
+  parseRoleKeysJson,
+  PERMISSION_KEYS,
+  pickPrimaryRole,
   sanitizeRoleRecord,
   sanitizeUserRecord,
   stringifyPermissions,
+  stringifyRoleKeys,
 } = require('./permissions');
 
 class AuthService {
@@ -152,7 +156,7 @@ class AuthService {
     return this.db.listRoles().map((role) => sanitizeRoleRecord(role));
   }
 
-  createUser({ actorUserId, context, nextPassword, role, username }) {
+  createUser({ actorUserId, context, nextPassword, role, roles, username }) {
     const normalizedUsername = String(username || '').trim();
     if (!normalizedUsername) {
       const error = new Error('Username is required');
@@ -161,19 +165,21 @@ class AuthService {
       throw error;
     }
 
-    const normalizedRole = this.normalizeRole(role);
+    const normalizedRoles = this.normalizeRoles(roles !== undefined ? roles : role);
+    const primaryRole = pickPrimaryRole(normalizedRoles);
     const generatedPassword = nextPassword ? '' : generateStrongPassword();
     const resolvedPassword = String(nextPassword || generatedPassword);
     validateStrongPassword(resolvedPassword, 'Password');
     const now = new Date().toISOString();
-    const roleRecord = this.requireRoleRecord(normalizedRole);
+    const permissions = this.buildPermissionsForRoles(normalizedRoles);
 
     try {
       const created = this.db.createUser({
         passwordHash: hashPassword(resolvedPassword),
-        permissionsJson: roleRecord.permissionsJson || stringifyPermissions(defaultPermissionsForRole(normalizedRole), normalizedRole),
+        permissionsJson: stringifyPermissions(permissions, primaryRole),
         mustChangePassword: true,
-        role: normalizedRole,
+        role: primaryRole,
+        roleKeysJson: stringifyRoleKeys(normalizedRoles, primaryRole),
         updatedAt: now,
         username: normalizedUsername,
         createdAt: now,
@@ -197,7 +203,7 @@ class AuthService {
     }
   }
 
-  updateUser({ actorUserId, context, nextPassword, role, targetUserId, username }) {
+  updateUser({ actorUserId, context, nextPassword, role, roles, targetUserId, username }) {
     const current = this.db.getUserById(targetUserId);
     if (!current) {
       const error = new Error('User not found');
@@ -222,11 +228,12 @@ class AuthService {
       nextFields.username = normalizedUsername;
     }
 
-    if (role !== undefined) {
-      nextFields.role = this.normalizeRole(role);
-      const nextRole = this.requireRoleRecord(nextFields.role);
-      nextFields.permissionsJson = nextRole.permissionsJson
-        || stringifyPermissions(normalizePermissions(parsePermissionsJson(current.permissionsJson, nextFields.role), nextFields.role), nextFields.role);
+    if (roles !== undefined || role !== undefined) {
+      const nextRoleKeys = this.normalizeRoles(roles !== undefined ? roles : role);
+      const nextPrimaryRole = pickPrimaryRole(nextRoleKeys);
+      nextFields.role = nextPrimaryRole;
+      nextFields.roleKeysJson = stringifyRoleKeys(nextRoleKeys, nextPrimaryRole);
+      nextFields.permissionsJson = stringifyPermissions(this.buildPermissionsForRoles(nextRoleKeys), nextPrimaryRole);
     }
 
     if (nextPassword) {
@@ -333,6 +340,75 @@ class AuthService {
     } catch (error) {
       throw normalizeRoleWriteError(error);
     }
+  }
+
+  updateRoleMembers({ actorUserId, context, memberReassignments, memberUserIds, targetRoleKey }) {
+    const current = this.requireRoleRecord(targetRoleKey);
+    assertConfigurableRole(current, { allowMember: true });
+
+    const allUsers = this.db.listUsers().filter((user) => !parseRoleKeysJson(user.roleKeysJson, user.role).includes('admin'));
+    const allUserIds = new Set(allUsers.map((user) => String(user.id)));
+    const uniqueMemberIds = [...new Set((Array.isArray(memberUserIds) ? memberUserIds : [])
+      .map((value) => Number.parseInt(value, 10))
+      .filter((value) => Number.isInteger(value) && value > 0)
+      .map(String))];
+
+    for (const userId of uniqueMemberIds) {
+      if (!allUserIds.has(userId)) {
+        const error = new Error('角色成员包含无效用户');
+        error.statusCode = 400;
+        error.code = 'ROLE_MEMBER_INVALID';
+        throw error;
+      }
+    }
+
+    const updatedAt = new Date().toISOString();
+    const selectedMemberIds = new Set(uniqueMemberIds);
+
+    for (const user of allUsers) {
+      const userId = String(user.id);
+      const currentRoleKeys = parseRoleKeysJson(user.roleKeysJson, user.role);
+      const isCurrentRoleMember = currentRoleKeys.includes(current.key);
+      const shouldJoinRole = selectedMemberIds.has(userId);
+      if (shouldJoinRole === isCurrentRoleMember) {
+        continue;
+      }
+
+      const nextRoleKeys = shouldJoinRole
+        ? [...currentRoleKeys, current.key]
+        : currentRoleKeys.filter((roleKey) => roleKey !== current.key);
+
+      if (nextRoleKeys.length === 0) {
+        const error = new Error(`用户 ${user.username} 至少保留一个角色`);
+        error.statusCode = 400;
+        error.code = 'USER_ROLE_REQUIRED';
+        throw error;
+      }
+
+      const nextPrimaryRole = pickPrimaryRole(nextRoleKeys);
+      this.db.updateUser(user.id, {
+        permissionsJson: stringifyPermissions(this.buildPermissionsForRoles(nextRoleKeys), nextPrimaryRole),
+        role: nextPrimaryRole,
+        roleKeysJson: stringifyRoleKeys(nextRoleKeys, nextPrimaryRole),
+        updatedAt,
+      });
+    }
+
+    const updatedRole = this.db.getRoleByKey(current.key);
+    this.writeAuditLog({
+      userId: actorUserId,
+      context,
+      eventType: 'auth.role.members_updated',
+      targetType: 'role',
+      targetId: current.key,
+      result: 'success',
+      metadata: {
+        memberUserIds: uniqueMemberIds,
+        ignoredMemberReassignments: Boolean(memberReassignments),
+      },
+    });
+
+    return sanitizeRoleRecord(updatedRole);
   }
 
   updateRolePermissions({ actorUserId, context, permissions, targetRoleKey }) {
@@ -569,6 +645,42 @@ class AuthService {
 
   normalizeRole(role) {
     return this.requireRoleRecord(role).key;
+  }
+
+  normalizeRoles(roles) {
+    const values = Array.isArray(roles) ? roles : roles === undefined ? ['member'] : [roles];
+    const normalized = [];
+    const seen = new Set();
+    for (const value of values) {
+      const roleRecord = this.requireRoleRecord(value);
+      if (seen.has(roleRecord.key)) {
+        continue;
+      }
+      seen.add(roleRecord.key);
+      normalized.push(roleRecord.key);
+    }
+    if (normalized.length === 0) {
+      const error = new Error('至少选择一个角色');
+      error.statusCode = 400;
+      error.code = 'USER_ROLE_REQUIRED';
+      throw error;
+    }
+    return normalized;
+  }
+
+  buildPermissionsForRoles(roleKeys) {
+    if (roleKeys.includes('admin')) {
+      return defaultPermissionsForRole('admin');
+    }
+    const permissions = Object.fromEntries(PERMISSION_KEYS.map((permissionKey) => [permissionKey, false]));
+    for (const roleKey of roleKeys) {
+      const roleRecord = this.requireRoleRecord(roleKey);
+      const rolePermissions = parsePermissionsJson(roleRecord.permissionsJson, roleKey);
+      for (const [permissionKey, enabled] of Object.entries(rolePermissions)) {
+        permissions[permissionKey] = Boolean(permissions[permissionKey] || enabled);
+      }
+    }
+    return permissions;
   }
 }
 

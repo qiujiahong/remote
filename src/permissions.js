@@ -2,86 +2,100 @@ const PERMISSION_DEFINITIONS = [
   {
     category: 'terminal',
     description: '允许创建新的终端会话',
+    group: 'terminal',
     key: 'terminal.create',
     label: '创建终端',
   },
   {
     category: 'terminal',
     description: '允许打开、附着和重新连接终端会话',
+    group: 'terminal',
     key: 'terminal.connect',
     label: '连接终端',
   },
   {
     category: 'terminal',
     description: '允许修改终端名称、工作目录和启动命令',
+    group: 'terminal',
     key: 'terminal.configure',
     label: '配置终端',
   },
   {
     category: 'terminal',
     description: '允许主动结束终端会话',
+    group: 'terminal',
     key: 'terminal.close',
     label: '结束终端',
   },
   {
     category: 'terminal',
     description: '允许删除已结束的终端会话记录',
+    group: 'terminal',
     key: 'terminal.delete',
     label: '删除终端',
   },
   {
     category: 'terminal',
     description: '允许打开和关闭 VS Code 编辑器侧车',
+    group: 'menu',
     key: 'terminal.editor',
-    label: 'VS Code',
+    label: 'VS Code 打开',
   },
   {
     category: 'files',
     description: '允许查看绑定终端的文件列表',
+    group: 'menu',
     key: 'files.view',
-    label: '查看文件',
+    label: '文件模式',
   },
   {
     category: 'files',
     description: '允许向工作目录上传文件',
+    group: 'menu',
     key: 'files.upload',
     label: '上传文件',
   },
   {
     category: 'files',
     description: '允许下载工作目录中的文件',
+    group: 'menu',
     key: 'files.download',
     label: '下载文件',
   },
   {
     category: 'files',
     description: '允许重命名工作目录中的文件和文件夹',
+    group: 'menu',
     key: 'files.rename',
     label: '重命名文件',
   },
   {
     category: 'files',
     description: '允许删除工作目录中的文件和文件夹',
+    group: 'menu',
     key: 'files.delete',
     label: '删除文件',
   },
   {
     category: 'system',
     description: '允许新增和编辑用户基础信息',
+    group: 'manage',
     key: 'system.manageUsers',
-    label: '用户配置',
+    label: '用户管理',
   },
   {
     category: 'system',
-    description: '允许编辑用户权限',
+    description: '允许编辑角色成员和角色权限',
+    group: 'manage',
     key: 'system.managePermissions',
-    label: '权限配置',
+    label: '角色与权限管理',
   },
   {
     category: 'system',
     description: '允许查看系统审计日志',
+    group: 'menu',
     key: 'system.viewAudit',
-    label: '查看审计',
+    label: '审计日志',
   },
 ];
 
@@ -175,6 +189,56 @@ function parsePermissionsJson(rawValue, role = 'member') {
   }
 }
 
+function normalizeRoleKeys(input, fallbackRole = 'member') {
+  const values = Array.isArray(input) ? input : [input];
+  const normalized = [];
+  const seen = new Set();
+  for (const value of values) {
+    const roleKey = String(value || '').trim().toLowerCase();
+    if (!roleKey) {
+      continue;
+    }
+    if (!/^[a-z][a-z0-9_-]{1,31}$/.test(roleKey)) {
+      continue;
+    }
+    if (seen.has(roleKey)) {
+      continue;
+    }
+    seen.add(roleKey);
+    normalized.push(roleKey);
+  }
+  if (normalized.length === 0) {
+    return [String(fallbackRole || 'member').trim().toLowerCase()];
+  }
+  if (normalized.includes('admin')) {
+    return ['admin', ...normalized.filter((roleKey) => roleKey !== 'admin')];
+  }
+  return normalized;
+}
+
+function parseRoleKeysJson(rawValue, fallbackRole = 'member') {
+  if (!rawValue) {
+    return normalizeRoleKeys([fallbackRole], fallbackRole);
+  }
+  try {
+    return normalizeRoleKeys(JSON.parse(rawValue), fallbackRole);
+  } catch (error) {
+    return normalizeRoleKeys([fallbackRole], fallbackRole);
+  }
+}
+
+function stringifyRoleKeys(roleKeys, fallbackRole = 'member') {
+  return JSON.stringify(normalizeRoleKeys(roleKeys, fallbackRole));
+}
+
+function pickPrimaryRole(roleKeys) {
+  const normalized = normalizeRoleKeys(roleKeys, 'member');
+  if (normalized.includes('admin')) {
+    return 'admin';
+  }
+  return normalized.find((roleKey) => roleKey !== 'member') || normalized[0] || 'member';
+}
+
 function parseTerminalAccessJson(rawValue) {
   if (!rawValue) {
     return defaultTerminalAccessPermissions();
@@ -211,12 +275,15 @@ function sanitizeRoleRecord(role) {
 }
 
 function sanitizeUserRecord(user) {
+  const roles = parseRoleKeysJson(user.roleKeysJson, user.role || 'member');
+  const primaryRole = pickPrimaryRole(roles);
   return {
     createdAt: user.createdAt,
     id: user.id,
     mustChangePassword: Boolean(user.mustChangePassword),
-    permissions: parsePermissionsJson(user.permissionsJson, user.role),
-    role: user.role,
+    permissions: parsePermissionsJson(user.permissionsJson, primaryRole),
+    role: primaryRole,
+    roles,
     updatedAt: user.updatedAt,
     username: user.username,
   };
@@ -254,9 +321,13 @@ module.exports = {
   normalizePermissions,
   normalizeTerminalAccessPermissions,
   parsePermissionsJson,
+  parseRoleKeysJson,
   parseTerminalAccessJson,
+  pickPrimaryRole,
   sanitizeRoleRecord,
   sanitizeUserRecord,
   stringifyPermissions,
+  stringifyRoleKeys,
   stringifyTerminalAccessPermissions,
+  normalizeRoleKeys,
 };
