@@ -53,6 +53,7 @@
 - 反向代理，用于 HTTPS
 - 日志轮转工具
 - 外部监控采集器
+- 本地 Docker 与 PostgreSQL 容器，可用于后续数据库验证或迁移预演
 
 ## 4. 平台差异处理
 
@@ -79,6 +80,8 @@
 
 建议使用配置文件加环境变量覆盖的方式。
 
+项目根目录优先使用 `.env.prd` 与 `.env.dev` 两套环境文件；启动时按当前环境选择对应文件，并覆盖当前 shell 的同名变量。
+
 关键配置项：
 
 - `HOST`
@@ -91,6 +94,14 @@
 - `MAX_TERMINAL_SESSIONS_PER_USER`
 - `DEFAULT_SHELL`
 - `DEFAULT_WORKDIR`
+- `POSTGRES_HOST`
+- `POSTGRES_PORT`
+- `POSTGRES_USER`
+- `POSTGRES_PASSWORD`
+- `POSTGRES_DB`
+- `POSTGRES_SCHEMA`
+- `POSTGRES_SOURCE_DB`
+- `POSTGRES_VOLUME_PATH`
 
 ## 6. 扩展性设计
 
@@ -112,6 +123,7 @@
 ## 7. 风险与约束
 
 - `tmux` 是 MVP 关键依赖，安装与版本检查必须前置
+- 当前 PRD 发布若需要把现网 SQLite 数据落到 PostgreSQL，必须先执行显式迁移脚本，并写入独立 schema，避免覆盖目标库 `public` 中已有数据
 - WSL 网络暴露行为需要单独验证
 - 公网暴露场景需引入 HTTPS、反代和更严格的安全控制
 - 多用户协作会引入更复杂的权限模型

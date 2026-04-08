@@ -68,11 +68,53 @@
 npm install
 ```
 
+项目级环境变量：
+
+- `npm run dev` 默认加载仓库根目录 `.env.dev`
+- `npm start` 与 `npm run deploy:prd` 默认加载仓库根目录 `.env.prd`
+- 项目内环境文件会覆盖当前 shell 中同名环境变量
+- 当前已预置 `POSTGRES_USER`、`POSTGRES_PASSWORD`、`POSTGRES_HOST`、`POSTGRES_PORT`、`POSTGRES_DB`、`POSTGRES_SOURCE_DB`、`POSTGRES_VOLUME_PATH`
+- 当前已预置 `POSTGRES_SCHEMA`，默认将迁移后的应用数据写入 PostgreSQL 的 `rda` schema，避免与目标库已有 `public` 表冲突
+
 环境自检：
 
 ```bash
 npm run doctor
 ```
+
+准备本地 PostgreSQL 容器：
+
+```bash
+npm run db:postgres:ensure
+```
+
+按当前配置文件中的源库初始化当前环境数据库：
+
+```bash
+npm run db:postgres:init
+```
+
+将当前 SQLite 运行库迁移到当前环境对应的 PostgreSQL：
+
+```bash
+RDA_ENV_NAME=prd npm run db:postgres:migrate:sqlite
+```
+
+如需走 `docker-compose.yml` 备用编排：
+
+```bash
+npm run db:postgres:compose:up
+```
+
+说明：
+
+- 脚本会优先复用现有名为 `postgres` 的容器
+- 容器不存在时按仓库内 `docker run` 参数创建
+- `npm run db:postgres:ensure` 会检查并创建当前环境文件中声明的 `POSTGRES_DB`
+- `npm run db:postgres:init` 会从 `POSTGRES_SOURCE_DB` 重建并初始化当前环境文件中的 `POSTGRES_DB`
+- `npm run db:postgres:migrate:sqlite` 会把当前环境指定的 SQLite 运行库迁移到 PostgreSQL 的 `POSTGRES_SCHEMA` 中，默认是 `rda`
+- `npm run db:postgres:compose:up` 会先加载当前环境文件，再执行 `docker compose up -d`
+- 当前运行时主存储仍是 SQLite；PostgreSQL 迁移用于生产数据备份、校验和后续切换准备，不会改变当前服务的 SQLite 读写链路
 
 启动服务：
 
@@ -89,6 +131,7 @@ http://127.0.0.1:3000/remote/
 部署到当前这台 mac 开发机并常驻运行：
 
 ```bash
+RDA_ENV_NAME=prd npm run db:postgres:migrate:sqlite
 npm run deploy:prd
 ```
 
@@ -109,6 +152,8 @@ npm run undeploy:mac
 ```bash
 npm run dev
 ```
+
+默认读取 `.env.dev`，适合 `remote_dev` 等开发环境数据库配置。
 
 测试：
 
@@ -166,6 +211,14 @@ npm run build:release:linux-arm64
 - `RDA_CODE_SERVER_BIND_HOST`
 - `RDA_CODE_SERVER_BASE_PORT`
 - `RDA_CODE_SERVER_PUBLIC_HOST`
+- `POSTGRES_HOST`
+- `POSTGRES_PORT`
+- `POSTGRES_USER`
+- `POSTGRES_PASSWORD`
+- `POSTGRES_DB`
+- `POSTGRES_SCHEMA`
+- `POSTGRES_SOURCE_DB`
+- `POSTGRES_VOLUME_PATH`
 
 ## 文档
 

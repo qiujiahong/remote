@@ -20,11 +20,19 @@
 ```bash
 npm install
 npm run doctor
+npm run db:postgres:ensure
+# 如需用当前 production 配置重建数据库，再执行：
+# RDA_ENV_NAME=prd npm run db:postgres:init
+# 发布 PRD 前，先把当前 SQLite 运行库迁移到 PostgreSQL：
+# RDA_ENV_NAME=prd npm run db:postgres:migrate:sqlite
+# 如需改走 compose 备用编排，再执行：
+# npm run db:postgres:compose:up
 ```
 
 ## 3. 安装
 
 ```bash
+RDA_ENV_NAME=prd npm run db:postgres:migrate:sqlite
 npm run deploy:prd
 ```
 
@@ -36,6 +44,9 @@ npm run deploy:prd
 - 复制到 `~/Library/LaunchAgents/com.remote.devassistant.plist`
 - 通过 `launchctl` 注册并拉起服务
 - 显式注入 UTF-8 locale，避免 `launchd` 默认缺少 `LANG/LC_*` 时导致新建终端中文乱码
+- 如仓库根目录存在 `.env.prd` 与 `.env.dev`，会一并复制到发布目录
+- `launchd` 生产服务默认以 `NODE_ENV=production` 和 `RDA_ENV_NAME=prd` 启动，因此会优先加载 `.env.prd`
+- 若在发布前执行 `db:postgres:migrate:sqlite`，当前生产 SQLite 数据会被写入 `.env.prd` 指定的 PostgreSQL 库与 `POSTGRES_SCHEMA` 中；当前发布版运行时仍继续使用 SQLite
 
 ## 4. 验证
 

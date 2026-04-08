@@ -1,107 +1,185 @@
 const PERMISSION_DEFINITIONS = [
   {
-    category: 'terminal',
-    description: '允许创建新的终端会话',
-    group: 'terminal',
-    key: 'terminal.create',
-    label: '创建终端',
+    category: 'menu',
+    description: '允许查看终端会话工作台和会话列表',
+    group: 'menu',
+    key: 'workspace.sessions.view',
+    label: '终端会话',
   },
   {
+    category: 'menu-action',
+    description: '允许新建终端会话',
+    group: 'menu-action',
+    key: 'terminal.create',
+    label: '终端会话 · 新增',
+  },
+  {
+    category: 'menu',
+    description: '允许查看系统介绍页面',
+    group: 'menu',
+    key: 'system.overview.view',
+    label: '系统介绍',
+  },
+  {
+    category: 'menu',
+    description: '允许查看系统配置页面',
+    group: 'menu',
+    key: 'system.settings.view',
+    label: '系统配置',
+  },
+  {
+    category: 'menu',
+    description: '允许查看“我的信息”页面',
+    group: 'menu',
+    key: 'profile.view',
+    label: '我的信息',
+  },
+  {
+    category: 'menu-action',
+    description: '允许修改自己的用户名和密码',
+    group: 'menu-action',
+    key: 'profile.edit',
+    label: '我的信息 · 修改',
+  },
+  {
+    category: 'menu',
+    description: '允许查看用户管理页面',
+    group: 'menu',
+    key: 'users.view',
+    label: '用户管理',
+  },
+  {
+    category: 'menu-action',
+    description: '允许修改和删除普通用户',
+    group: 'menu-action',
+    key: 'users.edit',
+    label: '用户管理 · 修改',
+  },
+  {
+    category: 'menu-action',
+    description: '允许新增普通用户',
+    group: 'menu-action',
+    key: 'users.create',
+    label: '用户管理 · 新增',
+  },
+  {
+    category: 'menu',
+    description: '允许查看角色管理页面',
+    group: 'menu',
+    key: 'roles.view',
+    label: '角色管理',
+  },
+  {
+    category: 'menu-action',
+    description: '允许修改和删除角色及其成员',
+    group: 'menu-action',
+    key: 'roles.edit',
+    label: '角色管理 · 修改',
+  },
+  {
+    category: 'menu-action',
+    description: '允许新增角色',
+    group: 'menu-action',
+    key: 'roles.create',
+    label: '角色管理 · 新增',
+  },
+  {
+    category: 'menu',
+    description: '允许查看权限管理页面',
+    group: 'menu',
+    key: 'permissions.view',
+    label: '权限管理',
+  },
+  {
+    category: 'menu-action',
+    description: '允许修改角色权限和终端会话 ACL',
+    group: 'menu-action',
+    key: 'permissions.edit',
+    label: '权限管理 · 修改',
+  },
+  {
+    category: 'menu',
+    description: '允许查看审计日志页面',
+    group: 'menu',
+    key: 'audit.view',
+    label: '审计日志',
+  },
+];
+
+const TERMINAL_ACCESS_DEFINITIONS = [
+  {
     category: 'terminal',
-    description: '允许打开、附着和重新连接终端会话',
+    description: '允许连接和使用该终端的终端模式',
     group: 'terminal',
     key: 'terminal.connect',
-    label: '连接终端',
+    label: '终端',
   },
   {
     category: 'terminal',
-    description: '允许修改终端名称、工作目录和启动命令',
+    description: '允许修改该终端的名称、工作目录和启动命令',
     group: 'terminal',
     key: 'terminal.configure',
-    label: '配置终端',
+    label: '配置',
   },
   {
     category: 'terminal',
-    description: '允许主动结束终端会话',
+    description: '允许重开或结束该终端',
     group: 'terminal',
-    key: 'terminal.close',
-    label: '结束终端',
+    key: 'terminal.lifecycle',
+    label: '重开 / 结束',
   },
   {
     category: 'terminal',
-    description: '允许删除已结束的终端会话记录',
+    description: '允许删除该终端',
     group: 'terminal',
     key: 'terminal.delete',
-    label: '删除终端',
+    label: '删除',
   },
   {
     category: 'terminal',
-    description: '允许打开和关闭 VS Code 编辑器侧车',
-    group: 'menu',
+    description: '允许为该终端打开 VS Code',
+    group: 'terminal',
     key: 'terminal.editor',
-    label: 'VS Code 打开',
+    label: 'VS Code',
   },
   {
     category: 'files',
-    description: '允许查看绑定终端的文件列表',
-    group: 'menu',
+    description: '允许为该终端打开文件模式',
+    group: 'files',
     key: 'files.view',
     label: '文件模式',
   },
   {
     category: 'files',
-    description: '允许向工作目录上传文件',
-    group: 'menu',
+    description: '允许向该终端工作目录上传文件',
+    group: 'files',
     key: 'files.upload',
     label: '上传文件',
   },
   {
     category: 'files',
-    description: '允许下载工作目录中的文件',
-    group: 'menu',
+    description: '允许从该终端工作目录下载文件',
+    group: 'files',
     key: 'files.download',
     label: '下载文件',
   },
   {
     category: 'files',
-    description: '允许重命名工作目录中的文件和文件夹',
-    group: 'menu',
+    description: '允许重命名该终端工作目录中的文件和目录',
+    group: 'files',
     key: 'files.rename',
     label: '重命名文件',
   },
   {
     category: 'files',
-    description: '允许删除工作目录中的文件和文件夹',
-    group: 'menu',
+    description: '允许删除该终端工作目录中的文件和目录',
+    group: 'files',
     key: 'files.delete',
     label: '删除文件',
-  },
-  {
-    category: 'system',
-    description: '允许新增和编辑用户基础信息',
-    group: 'manage',
-    key: 'system.manageUsers',
-    label: '用户管理',
-  },
-  {
-    category: 'system',
-    description: '允许编辑角色成员和角色权限',
-    group: 'manage',
-    key: 'system.managePermissions',
-    label: '角色与权限管理',
-  },
-  {
-    category: 'system',
-    description: '允许查看系统审计日志',
-    group: 'menu',
-    key: 'system.viewAudit',
-    label: '审计日志',
   },
 ];
 
 const PERMISSION_KEYS = PERMISSION_DEFINITIONS.map((item) => item.key);
-const TERMINAL_ACCESS_DEFINITIONS = PERMISSION_DEFINITIONS
-  .filter((item) => ['terminal', 'files'].includes(item.category) && item.key !== 'terminal.create');
 const TERMINAL_ACCESS_KEYS = TERMINAL_ACCESS_DEFINITIONS.map((item) => item.key);
 const BUILTIN_ROLES = [
   {
@@ -124,20 +202,21 @@ function defaultPermissionsForRole(role) {
   }
 
   return {
-    'files.delete': false,
-    'files.download': true,
-    'files.rename': true,
-    'files.upload': true,
-    'files.view': true,
-    'system.viewAudit': false,
-    'system.managePermissions': false,
-    'system.manageUsers': false,
-    'terminal.close': true,
-    'terminal.configure': true,
-    'terminal.connect': true,
+    'audit.view': false,
+    'permissions.edit': false,
+    'permissions.view': false,
+    'profile.edit': true,
+    'profile.view': true,
+    'roles.create': false,
+    'roles.edit': false,
+    'roles.view': false,
+    'system.overview.view': true,
+    'system.settings.view': false,
     'terminal.create': true,
-    'terminal.delete': true,
-    'terminal.editor': true,
+    'users.create': false,
+    'users.edit': false,
+    'users.view': false,
+    'workspace.sessions.view': true,
   };
 }
 
@@ -147,7 +226,7 @@ function normalizePermissions(input, role = 'member') {
   }
 
   const defaults = defaultPermissionsForRole(role);
-  const source = (input && typeof input === 'object') ? input : {};
+  const source = applyLegacyPermissionAliases((input && typeof input === 'object') ? input : {});
   const normalized = {};
 
   for (const key of PERMISSION_KEYS) {
@@ -155,6 +234,44 @@ function normalizePermissions(input, role = 'member') {
   }
 
   return normalized;
+}
+
+function applyLegacyPermissionAliases(input) {
+  const source = { ...(input && typeof input === 'object' ? input : {}) };
+  if (source['system.manageUsers'] !== undefined) {
+    const enabled = Boolean(source['system.manageUsers']);
+    if (source['users.view'] === undefined) {
+      source['users.view'] = enabled;
+    }
+    if (source['users.edit'] === undefined) {
+      source['users.edit'] = enabled;
+    }
+    if (source['users.create'] === undefined) {
+      source['users.create'] = enabled;
+    }
+  }
+  if (source['system.managePermissions'] !== undefined) {
+    const enabled = Boolean(source['system.managePermissions']);
+    if (source['roles.view'] === undefined) {
+      source['roles.view'] = enabled;
+    }
+    if (source['roles.edit'] === undefined) {
+      source['roles.edit'] = enabled;
+    }
+    if (source['roles.create'] === undefined) {
+      source['roles.create'] = enabled;
+    }
+    if (source['permissions.view'] === undefined) {
+      source['permissions.view'] = enabled;
+    }
+    if (source['permissions.edit'] === undefined) {
+      source['permissions.edit'] = enabled;
+    }
+  }
+  if (source['system.viewAudit'] !== undefined && source['audit.view'] === undefined) {
+    source['audit.view'] = Boolean(source['system.viewAudit']);
+  }
+  return source;
 }
 
 function defaultTerminalAccessPermissions() {
@@ -167,7 +284,7 @@ function fullTerminalAccessPermissions() {
 
 function normalizeTerminalAccessPermissions(input) {
   const defaults = defaultTerminalAccessPermissions();
-  const source = (input && typeof input === 'object') ? input : {};
+  const source = applyLegacyTerminalAccessAliases((input && typeof input === 'object') ? input : {});
   const normalized = {};
 
   for (const key of TERMINAL_ACCESS_KEYS) {
@@ -187,6 +304,15 @@ function parsePermissionsJson(rawValue, role = 'member') {
   } catch (error) {
     return defaultPermissionsForRole(role);
   }
+}
+
+function applyLegacyTerminalAccessAliases(input) {
+  const source = { ...(input && typeof input === 'object' ? input : {}) };
+  const lifecycleValues = [source['terminal.lifecycle'], source['terminal.restart'], source['terminal.close']];
+  if (lifecycleValues.some((value) => value !== undefined)) {
+    source['terminal.lifecycle'] = lifecycleValues.some(Boolean);
+  }
+  return source;
 }
 
 function normalizeRoleKeys(input, fallbackRole = 'member') {

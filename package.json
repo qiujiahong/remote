@@ -7,9 +7,13 @@
     "doc": "docs"
   },
   "scripts": {
-    "start": "node src/server.js",
-    "dev": "node --watch src/server.js",
+    "start": "NODE_ENV=production RDA_ENV_NAME=prd sh scripts/start.sh",
+    "dev": "NODE_ENV=development RDA_ENV_NAME=dev sh scripts/dev.sh",
     "doctor": "node scripts/doctor.js",
+    "db:postgres:ensure": "sh scripts/ensure_postgres.sh",
+    "db:postgres:init": "sh scripts/init_postgres_databases.sh",
+    "db:postgres:migrate:sqlite": "sh -c '. ./scripts/load_project_env.sh && exec node scripts/migrate_sqlite_to_postgres.js'",
+    "db:postgres:compose:up": "sh -c '. ./scripts/load_project_env.sh && exec docker compose up -d'",
     "build:release": "sh scripts/build_release_matrix.sh",
     "build:release:mac-intel": "sh scripts/build_release_matrix.sh darwin-x64",
     "build:release:mac-arm": "sh scripts/build_release_matrix.sh darwin-arm64",
@@ -28,6 +32,7 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "node-pty": "^1.1.0",
+    "pg": "^8.20.0",
     "ws": "^8.20.0"
   }
 }

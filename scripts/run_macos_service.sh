@@ -5,6 +5,12 @@ PROJECT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 RUNTIME_DIR="${RDA_RUNTIME_DIR:-$PROJECT_DIR/.runtime}"
 LOG_DIR="$RUNTIME_DIR/logs"
 
+export NODE_ENV="${NODE_ENV:-production}"
+export RDA_ENV_NAME="${RDA_ENV_NAME:-prd}"
+
+# shellcheck disable=SC1091
+. "$PROJECT_DIR/scripts/load_project_env.sh"
+
 mkdir -p "$LOG_DIR"
 
 export LANG="${LANG:-${RDA_TERMINAL_LOCALE:-en_US.UTF-8}}"

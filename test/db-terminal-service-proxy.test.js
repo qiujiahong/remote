@@ -91,7 +91,7 @@ test('database initialization migrates legacy single proxy fields into terminal 
     const proxies = db.listTerminalServiceProxiesForSession('session-1');
     assert.equal(proxies.length, 1);
     assert.equal(proxies[0].proxyPath, '/hello');
-    assert.equal(proxies[0].proxyPort, 9001);
+    assert.equal(proxies[0].targetUrl, 'http://127.0.0.1:9001/hello');
 
     const matched = db.getTerminalServiceProxyByPath('/hello');
     assert.equal(matched?.terminalSessionId, 'session-1');
@@ -130,12 +130,15 @@ test('replaceTerminalServiceProxies stores multiple proxies and mirrors the firs
     });
 
     db.replaceTerminalServiceProxies('session-2', [
-      { proxyPath: '/hello', proxyPort: 9001 },
-      { proxyPath: '/world', proxyPort: 9002 },
+      { proxyPath: '/hello', targetUrl: 'http://127.0.0.1:9001/hello' },
+      { proxyPath: '/world', targetUrl: 'http://127.0.0.1:9002/world' },
     ], '2026-04-04T00:10:30.000Z');
 
     const proxies = db.listTerminalServiceProxiesForSession('session-2');
-    assert.deepEqual(proxies.map((proxy) => `${proxy.proxyPath}:${proxy.proxyPort}`), ['/hello:9001', '/world:9002']);
+    assert.deepEqual(proxies.map((proxy) => `${proxy.proxyPath}:${proxy.targetUrl}`), [
+      '/hello:http://127.0.0.1:9001/hello',
+      '/world:http://127.0.0.1:9002/world',
+    ]);
 
     const session = db.getTerminalSessionById('session-2');
     assert.equal(session.proxyPath, '/hello');

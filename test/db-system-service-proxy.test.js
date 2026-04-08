@@ -88,16 +88,18 @@ test('database initialization migrates legacy terminal proxies into system servi
 
   try {
     db.initialize();
-    const proxies = db.listSystemServiceProxies();
+    const proxies = db.listManagedServiceProxies();
     assert.deepEqual(proxies.map((proxy) => ({
+      ownerSessionId: proxy.ownerSessionId,
       proxyPath: proxy.proxyPath,
       targetUrl: proxy.targetUrl,
     })), [
-      { proxyPath: '/hello', targetUrl: 'http://127.0.0.1:9001/hello' },
+      { ownerSessionId: 'session-1', proxyPath: '/hello', targetUrl: 'http://127.0.0.1:9001/hello' },
     ]);
 
-    const matched = db.getSystemServiceProxyByPath('/hello');
+    const matched = db.getManagedServiceProxyByPath('/hello');
     assert.equal(matched?.targetUrl, 'http://127.0.0.1:9001/hello');
+    assert.equal(matched?.ownerSessionId, 'session-1');
   } finally {
     fs.rmSync(runtimeDir, { force: true, recursive: true });
   }

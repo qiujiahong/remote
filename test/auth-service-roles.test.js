@@ -23,6 +23,26 @@ function createFixture() {
   return { authService, db, runtimeDir };
 }
 
+function developerPermissions({ auditView = true, manageUsers = false, overviewView = false } = {}) {
+  return {
+    'audit.view': auditView,
+    'permissions.edit': false,
+    'permissions.view': false,
+    'profile.edit': true,
+    'profile.view': true,
+    'roles.create': false,
+    'roles.edit': false,
+    'roles.view': false,
+    'system.overview.view': overviewView,
+    'system.settings.view': false,
+    'terminal.create': true,
+    'users.create': manageUsers,
+    'users.edit': manageUsers,
+    'users.view': manageUsers,
+    'workspace.sessions.view': true,
+  };
+}
+
 test('createUser generates a strong random password when omitted', () => {
   const { authService, runtimeDir } = createFixture();
   try {
@@ -59,22 +79,7 @@ test('user updates can persist multiple roles and merge permissions', () => {
       context: {},
       key: 'developer',
       label: '开发成员',
-      permissions: {
-        'files.delete': false,
-        'files.download': true,
-        'files.rename': true,
-        'files.upload': true,
-        'files.view': true,
-        'system.managePermissions': false,
-        'system.manageUsers': false,
-        'system.viewAudit': true,
-        'terminal.close': true,
-        'terminal.configure': true,
-        'terminal.connect': true,
-        'terminal.create': true,
-        'terminal.delete': false,
-        'terminal.editor': true,
-      },
+      permissions: developerPermissions({ manageUsers: true }),
     });
 
     const created = authService.createUser({
@@ -94,8 +99,8 @@ test('user updates can persist multiple roles and merge permissions', () => {
     });
 
     assert.deepEqual(updated.roles, ['member', 'developer']);
-    assert.equal(updated.permissions['system.viewAudit'], true);
-    assert.equal(updated.permissions['terminal.delete'], true);
+    assert.equal(updated.permissions['audit.view'], true);
+    assert.equal(updated.permissions['users.create'], true);
   } finally {
     fs.rmSync(runtimeDir, { force: true, recursive: true });
   }
@@ -109,22 +114,7 @@ test('role permission updates sync to users bound to that role', () => {
       context: {},
       key: 'developer',
       label: '开发成员',
-      permissions: {
-        'files.delete': false,
-        'files.download': true,
-        'files.rename': true,
-        'files.upload': true,
-        'files.view': true,
-        'system.managePermissions': false,
-        'system.manageUsers': false,
-        'system.viewAudit': false,
-        'terminal.close': true,
-        'terminal.configure': true,
-        'terminal.connect': true,
-        'terminal.create': true,
-        'terminal.delete': false,
-        'terminal.editor': true,
-      },
+      permissions: developerPermissions({ auditView: false }),
     });
 
     const created = authService.createUser({
@@ -134,35 +124,20 @@ test('role permission updates sync to users bound to that role', () => {
       role: 'developer',
       username: 'dev-user',
     });
-    assert.equal(created.user.permissions['terminal.delete'], false);
+    assert.equal(created.user.permissions['users.create'], false);
 
     authService.updateRolePermissions({
       actorUserId: 1,
       context: {},
-      permissions: {
-        'files.delete': true,
-        'files.download': true,
-        'files.rename': true,
-        'files.upload': true,
-        'files.view': true,
-        'system.managePermissions': false,
-        'system.manageUsers': false,
-        'system.viewAudit': false,
-        'terminal.close': true,
-        'terminal.configure': true,
-        'terminal.connect': true,
-        'terminal.create': true,
-        'terminal.delete': true,
-        'terminal.editor': true,
-      },
+      permissions: developerPermissions({ auditView: false, manageUsers: true }),
       targetRoleKey: 'developer',
     });
 
     const refreshed = db.getUserByUsername('dev-user');
     const sanitized = authService.listUsers().find((user) => user.username === 'dev-user');
-    assert.ok(refreshed.permissionsJson.includes('"terminal.delete":true'));
-    assert.equal(sanitized.permissions['terminal.delete'], true);
-    assert.equal(sanitized.permissions['files.delete'], true);
+    assert.ok(refreshed.permissionsJson.includes('"users.create":true'));
+    assert.equal(sanitized.permissions['users.create'], true);
+    assert.equal(sanitized.permissions['terminal.create'], true);
   } finally {
     fs.rmSync(runtimeDir, { force: true, recursive: true });
   }
@@ -176,22 +151,7 @@ test('role member updates add and remove role bindings while preserving other ro
       context: {},
       key: 'developer',
       label: '开发成员',
-      permissions: {
-        'files.delete': false,
-        'files.download': true,
-        'files.rename': true,
-        'files.upload': true,
-        'files.view': true,
-        'system.managePermissions': false,
-        'system.manageUsers': false,
-        'system.viewAudit': true,
-        'terminal.close': true,
-        'terminal.configure': true,
-        'terminal.connect': true,
-        'terminal.create': true,
-        'terminal.delete': false,
-        'terminal.editor': true,
-      },
+      permissions: developerPermissions({ manageUsers: true }),
     });
 
     const alice = authService.createUser({
@@ -218,7 +178,7 @@ test('role member updates add and remove role bindings while preserving other ro
 
     assert.deepEqual(authService.listUsers().find((user) => user.username === 'alice').roles, ['member', 'developer']);
     assert.deepEqual(authService.listUsers().find((user) => user.username === 'bob').roles, ['member', 'developer']);
-    assert.equal(authService.listUsers().find((user) => user.username === 'alice').permissions['terminal.delete'], true);
+    assert.equal(authService.listUsers().find((user) => user.username === 'alice').permissions['users.create'], true);
 
     authService.updateRoleMembers({
       actorUserId: 1,
@@ -233,7 +193,7 @@ test('role member updates add and remove role bindings while preserving other ro
     assert.equal(bobRefreshed.role, 'developer');
     assert.deepEqual(authService.listUsers().find((user) => user.username === 'alice').roles, ['member']);
     assert.deepEqual(authService.listUsers().find((user) => user.username === 'bob').roles, ['member', 'developer']);
-    assert.ok(aliceRefreshed.permissionsJson.includes('"terminal.delete":true'));
+    assert.ok(aliceRefreshed.permissionsJson.includes('"users.create":false'));
   } finally {
     fs.rmSync(runtimeDir, { force: true, recursive: true });
   }
@@ -247,22 +207,7 @@ test('member role updates can add users back to member without removing existing
       context: {},
       key: 'developer',
       label: '开发成员',
-      permissions: {
-        'files.delete': false,
-        'files.download': true,
-        'files.rename': true,
-        'files.upload': true,
-        'files.view': true,
-        'system.managePermissions': false,
-        'system.manageUsers': false,
-        'system.viewAudit': true,
-        'terminal.close': true,
-        'terminal.configure': true,
-        'terminal.connect': true,
-        'terminal.create': true,
-        'terminal.delete': false,
-        'terminal.editor': true,
-      },
+      permissions: developerPermissions({ manageUsers: true }),
     });
 
     const alice = authService.createUser({
@@ -292,7 +237,7 @@ test('member role updates can add users back to member without removing existing
     assert.equal(aliceRefreshed.role, 'member');
     assert.equal(bobRefreshed.role, 'developer');
     assert.deepEqual(authService.listUsers().find((user) => user.username === 'bob').roles, ['developer', 'member']);
-    assert.ok(bobRefreshed.permissionsJson.includes('"terminal.delete":true'));
+    assert.ok(bobRefreshed.permissionsJson.includes('"users.create":true'));
   } finally {
     fs.rmSync(runtimeDir, { force: true, recursive: true });
   }
@@ -306,22 +251,7 @@ test('member role updates can remove existing members when they still have other
       context: {},
       key: 'developer',
       label: '开发成员',
-      permissions: {
-        'files.delete': false,
-        'files.download': true,
-        'files.rename': true,
-        'files.upload': true,
-        'files.view': true,
-        'system.managePermissions': false,
-        'system.manageUsers': false,
-        'system.viewAudit': true,
-        'terminal.close': true,
-        'terminal.configure': true,
-        'terminal.connect': true,
-        'terminal.create': true,
-        'terminal.delete': false,
-        'terminal.editor': true,
-      },
+      permissions: developerPermissions({ overviewView: false }),
     });
 
     const alice = authService.createUser({
@@ -342,7 +272,7 @@ test('member role updates can remove existing members when they still have other
     const aliceRefreshed = db.getUserByUsername('alice');
     assert.equal(aliceRefreshed.role, 'developer');
     assert.deepEqual(authService.listUsers().find((user) => user.username === 'alice').roles, ['developer']);
-    assert.ok(aliceRefreshed.permissionsJson.includes('"terminal.delete":false'));
+    assert.ok(aliceRefreshed.permissionsJson.includes('"system.overview.view":false'));
   } finally {
     fs.rmSync(runtimeDir, { force: true, recursive: true });
   }

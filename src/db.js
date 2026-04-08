@@ -7,10 +7,12 @@ const {
   defaultPermissionsForRole,
   parsePermissionsJson,
   parseRoleKeysJson,
+  parseTerminalAccessJson,
   PERMISSION_KEYS,
   pickPrimaryRole,
   stringifyPermissions,
   stringifyRoleKeys,
+  stringifyTerminalAccessPermissions,
 } = require('./permissions');
 
 class AppDatabase {
@@ -68,6 +70,7 @@ class AppDatabase {
         shell TEXT NOT NULL,
         runtime_mode TEXT NOT NULL DEFAULT 'workspace',
         startup_command TEXT NOT NULL DEFAULT '',
+        external_service_url TEXT NOT NULL DEFAULT '',
         proxy_port INTEGER,
         proxy_path TEXT NOT NULL DEFAULT '',
         platform TEXT NOT NULL,
@@ -103,6 +106,17 @@ class AppDatabase {
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       );
 
+      CREATE TABLE IF NOT EXISTS terminal_role_access_grants (
+        terminal_session_id TEXT NOT NULL,
+        role_key TEXT NOT NULL,
+        permissions_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (terminal_session_id, role_key),
+        FOREIGN KEY (terminal_session_id) REFERENCES terminal_sessions(id) ON DELETE CASCADE,
+        FOREIGN KEY (role_key) REFERENCES roles(key) ON DELETE CASCADE
+      );
+
       CREATE TABLE IF NOT EXISTS terminal_service_proxies (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         terminal_session_id TEXT NOT NULL,
@@ -116,6 +130,7 @@ class AppDatabase {
 
       CREATE TABLE IF NOT EXISTS system_service_proxies (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        terminal_session_id TEXT,
         proxy_path TEXT NOT NULL,
         target_url TEXT NOT NULL,
         sort_order INTEGER NOT NULL DEFAULT 0,
@@ -151,11 +166,15 @@ class AppDatabase {
     this.ensureUserRoleAssignments();
     this.ensureUserRoleRecords();
     this.synchronizeUserRoleAssignments();
+    this.ensureTerminalRoleAccessIndexes();
     this.ensureTerminalSessionColumns();
     this.ensureTerminalServiceProxyIndexes();
     this.migrateLegacyTerminalServiceProxies();
+    this.ensureSystemServiceProxyColumns();
     this.ensureSystemServiceProxyIndexes();
     this.migrateLegacySystemServiceProxies();
+    this.pruneDanglingManagedServiceProxies();
+    this.migrateLegacyUserTerminalAccessGrants();
     this.normalizeTerminalSessionDisplayNames();
     this.ensureTerminalSessionNameUniqueness();
 
@@ -175,6 +194,12 @@ class AppDatabase {
       this.db.exec(`
         ALTER TABLE terminal_sessions
         ADD COLUMN startup_command TEXT NOT NULL DEFAULT ''
+      `);
+    }
+    if (!names.has('external_service_url')) {
+      this.db.exec(`
+        ALTER TABLE terminal_sessions
+        ADD COLUMN external_service_url TEXT NOT NULL DEFAULT ''
       `);
     }
     if (!names.has('proxy_port')) {
@@ -207,6 +232,70 @@ class AppDatabase {
     `);
   }
 
+  ensureTerminalRoleAccessIndexes() {
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_terminal_role_access_grants_role
+      ON terminal_role_access_grants (role_key, updated_at DESC, terminal_session_id ASC)
+    `);
+  }
+
+  migrateLegacyUserTerminalAccessGrants() {
+    const hasRoleGrants = this.db.prepare(`
+      SELECT 1
+      FROM terminal_role_access_grants
+      LIMIT 1
+    `).get();
+    if (hasRoleGrants) {
+      return;
+    }
+
+    const legacyGrants = this.db.prepare(`
+      SELECT
+        terminal_session_id AS terminalSessionId,
+        user_id AS userId,
+        permissions_json AS permissionsJson,
+        created_at AS createdAt,
+        updated_at AS updatedAt
+      FROM terminal_access_grants
+      ORDER BY updated_at DESC, terminal_session_id ASC, user_id ASC
+    `).all();
+    if (legacyGrants.length === 0) {
+      return;
+    }
+
+    const mergedGrants = new Map();
+    for (const grant of legacyGrants) {
+      const user = this.getUserById(grant.userId);
+      if (!user) {
+        continue;
+      }
+
+      const permissions = parseTerminalAccessJson(grant.permissionsJson);
+      const roleKeys = parseRoleKeysJson(user.roleKeysJson, user.role).filter((roleKey) => roleKey !== 'admin');
+      for (const roleKey of roleKeys) {
+        const mapKey = `${grant.terminalSessionId}:${roleKey}`;
+        const previous = mergedGrants.get(mapKey);
+        mergedGrants.set(mapKey, {
+          terminalSessionId: grant.terminalSessionId,
+          roleKey,
+          permissions: mergeTerminalAccessPermissions(previous?.permissions, permissions),
+          createdAt: previous?.createdAt || grant.createdAt,
+          updatedAt: grant.updatedAt,
+        });
+      }
+    }
+
+    for (const grant of mergedGrants.values()) {
+      this.upsertTerminalRoleAccessGrant({
+        terminalSessionId: grant.terminalSessionId,
+        roleKey: grant.roleKey,
+        permissionsJson: stringifyTerminalAccessPermissions(grant.permissions),
+        createdAt: grant.createdAt,
+        updatedAt: grant.updatedAt,
+      });
+    }
+  }
+
   ensureSystemServiceProxyIndexes() {
     this.db.exec(`
       CREATE UNIQUE INDEX IF NOT EXISTS idx_system_service_proxies_path_nocase
@@ -216,6 +305,33 @@ class AppDatabase {
       CREATE INDEX IF NOT EXISTS idx_system_service_proxies_sort
       ON system_service_proxies (sort_order ASC, id ASC)
     `);
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_system_service_proxies_session_sort
+      ON system_service_proxies (terminal_session_id, sort_order ASC, id ASC)
+    `);
+  }
+
+  ensureSystemServiceProxyColumns() {
+    const columns = this.db.prepare(`PRAGMA table_info(system_service_proxies)`).all();
+    const names = new Set(columns.map((column) => column.name));
+    if (!names.has('terminal_session_id')) {
+      this.db.exec(`
+        ALTER TABLE system_service_proxies
+        ADD COLUMN terminal_session_id TEXT
+      `);
+    }
+  }
+
+  pruneDanglingManagedServiceProxies() {
+    this.db.prepare(`
+      DELETE FROM system_service_proxies
+      WHERE terminal_session_id IS NOT NULL
+        AND terminal_session_id != ''
+        AND terminal_session_id NOT IN (
+          SELECT id
+          FROM terminal_sessions
+        )
+    `).run();
   }
 
   migrateLegacyTerminalServiceProxies() {
@@ -254,34 +370,62 @@ class AppDatabase {
   }
 
   migrateLegacySystemServiceProxies() {
-    const existingCount = Number(this.db.prepare(`
-      SELECT COUNT(*) AS count
-      FROM system_service_proxies
-    `).get()?.count || 0);
-    if (existingCount > 0) {
-      return;
-    }
-
-    const rows = this.listConfiguredTerminalServiceProxies();
+    const rows = this.db.prepare(`
+      SELECT
+        p.terminal_session_id AS terminalSessionId,
+        p.proxy_path AS proxyPath,
+        p.proxy_port AS proxyPort,
+        p.sort_order AS sortOrder,
+        p.created_at AS createdAt,
+        p.updated_at AS updatedAt
+      FROM terminal_service_proxies p
+      WHERE p.proxy_path IS NOT NULL
+        AND p.proxy_path != ''
+      ORDER BY p.terminal_session_id ASC, p.sort_order ASC, p.id ASC
+    `).all();
     if (rows.length === 0) {
       return;
     }
 
+    const findExisting = this.db.prepare(`
+      SELECT
+        id,
+        terminal_session_id AS terminalSessionId,
+        target_url AS targetUrl
+      FROM system_service_proxies
+      WHERE proxy_path = ?
+      COLLATE NOCASE
+      LIMIT 1
+    `);
+    const updateOwnership = this.db.prepare(`
+      UPDATE system_service_proxies
+      SET terminal_session_id = ?, updated_at = ?
+      WHERE id = ?
+    `);
     const insert = this.db.prepare(`
       INSERT INTO system_service_proxies (
-        proxy_path, target_url, sort_order, created_at, updated_at
+        terminal_session_id, proxy_path, target_url, sort_order, created_at, updated_at
       )
-      VALUES (?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?)
     `);
 
     this.db.exec('BEGIN');
     try {
-      rows.forEach((row, index) => {
-        const timestamp = row.updatedAt || row.createdAt || row.sessionCreatedAt || new Date().toISOString();
+      rows.forEach((row) => {
+        const timestamp = row.updatedAt || row.createdAt || new Date().toISOString();
+        const targetUrl = `http://127.0.0.1:${row.proxyPort}${row.proxyPath}`;
+        const existing = findExisting.get(row.proxyPath);
+        if (existing) {
+          if (!existing.terminalSessionId && String(existing.targetUrl || '') === targetUrl) {
+            updateOwnership.run(row.terminalSessionId, timestamp, existing.id);
+          }
+          return;
+        }
         insert.run(
+          row.terminalSessionId,
           row.proxyPath,
-          `http://127.0.0.1:${row.proxyPort}${row.proxyPath}`,
-          index,
+          targetUrl,
+          Number.isInteger(row.sortOrder) ? row.sortOrder : 0,
           timestamp,
           timestamp,
         );
@@ -832,10 +976,10 @@ class AppDatabase {
   createTerminalSession(session) {
     this.db.prepare(`
       INSERT INTO terminal_sessions (
-        id, owner_user_id, display_name, status, cwd, shell, runtime_mode, startup_command, proxy_port, proxy_path, platform, tmux_session_name, created_at,
+        id, owner_user_id, display_name, status, cwd, shell, runtime_mode, startup_command, external_service_url, proxy_port, proxy_path, platform, tmux_session_name, created_at,
         last_attached_at, closed_at, exit_reason, active_connection_count
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0)
     `).run(
       session.id,
       session.ownerUserId,
@@ -845,6 +989,7 @@ class AppDatabase {
       session.shell,
       session.runtimeMode || 'workspace',
       session.startupCommand || '',
+      session.externalServiceUrl || '',
       normalizeSqlValue(session.proxyPort),
       session.proxyPath || '',
       session.platform,
@@ -859,11 +1004,11 @@ class AppDatabase {
         id,
         terminal_session_id AS terminalSessionId,
         proxy_path AS proxyPath,
-        proxy_port AS proxyPort,
+        target_url AS targetUrl,
         sort_order AS sortOrder,
         created_at AS createdAt,
         updated_at AS updatedAt
-      FROM terminal_service_proxies
+      FROM system_service_proxies
       WHERE terminal_session_id = ?
       ORDER BY sort_order ASC, id ASC
     `).all(sessionId);
@@ -883,11 +1028,11 @@ class AppDatabase {
         id,
         terminal_session_id AS terminalSessionId,
         proxy_path AS proxyPath,
-        proxy_port AS proxyPort,
+        target_url AS targetUrl,
         sort_order AS sortOrder,
         created_at AS createdAt,
         updated_at AS updatedAt
-      FROM terminal_service_proxies
+      FROM system_service_proxies
       WHERE terminal_session_id IN (${placeholders})
       ORDER BY terminal_session_id ASC, sort_order ASC, id ASC
     `).all(...normalizedIds);
@@ -897,13 +1042,12 @@ class AppDatabase {
     const normalizedSessionId = String(sessionId || '').trim();
     const entries = (Array.isArray(proxies) ? proxies : []).map((proxy, index) => ({
       proxyPath: String(proxy?.proxyPath || '').trim(),
-      proxyPort: Number(proxy?.proxyPort),
+      targetUrl: String(proxy?.targetUrl || '').trim(),
       sortOrder: Number.isInteger(proxy?.sortOrder) ? proxy.sortOrder : index,
     }));
-    const primaryProxy = entries[0] || null;
     const insert = this.db.prepare(`
-      INSERT INTO terminal_service_proxies (
-        terminal_session_id, proxy_path, proxy_port, sort_order, created_at, updated_at
+      INSERT INTO system_service_proxies (
+        terminal_session_id, proxy_path, target_url, sort_order, created_at, updated_at
       )
       VALUES (?, ?, ?, ?, ?, ?)
     `);
@@ -911,7 +1055,7 @@ class AppDatabase {
     this.db.exec('BEGIN');
     try {
       this.db.prepare(`
-        DELETE FROM terminal_service_proxies
+        DELETE FROM system_service_proxies
         WHERE terminal_session_id = ?
       `).run(normalizedSessionId);
 
@@ -919,22 +1063,13 @@ class AppDatabase {
         insert.run(
           normalizedSessionId,
           proxy.proxyPath,
-          proxy.proxyPort,
+          proxy.targetUrl,
           Number.isInteger(proxy.sortOrder) ? proxy.sortOrder : index,
           updatedAt,
           updatedAt,
         );
       });
-
-      this.db.prepare(`
-        UPDATE terminal_sessions
-        SET proxy_path = ?, proxy_port = ?
-        WHERE id = ?
-      `).run(
-        primaryProxy?.proxyPath || '',
-        normalizeSqlValue(primaryProxy?.proxyPort ?? null),
-        normalizedSessionId,
-      );
+      this.syncTerminalSessionProxyMirror(normalizedSessionId);
 
       this.db.exec('COMMIT');
     } catch (error) {
@@ -947,12 +1082,15 @@ class AppDatabase {
     return this.db.prepare(`
       SELECT
         id,
+        terminal_session_id AS ownerSessionId,
         proxy_path AS proxyPath,
         target_url AS targetUrl,
         sort_order AS sortOrder,
         created_at AS createdAt,
         updated_at AS updatedAt
       FROM system_service_proxies
+      WHERE terminal_session_id IS NULL
+         OR terminal_session_id = ''
       ORDER BY sort_order ASC, id ASC
     `).all();
   }
@@ -965,15 +1103,17 @@ class AppDatabase {
     }));
     const insert = this.db.prepare(`
       INSERT INTO system_service_proxies (
-        proxy_path, target_url, sort_order, created_at, updated_at
+        terminal_session_id, proxy_path, target_url, sort_order, created_at, updated_at
       )
-      VALUES (?, ?, ?, ?, ?)
+      VALUES (NULL, ?, ?, ?, ?, ?)
     `);
 
     this.db.exec('BEGIN');
     try {
       this.db.prepare(`
         DELETE FROM system_service_proxies
+        WHERE terminal_session_id IS NULL
+           OR terminal_session_id = ''
       `).run();
 
       entries.forEach((proxy, index) => {
@@ -993,6 +1133,65 @@ class AppDatabase {
     }
   }
 
+  listManagedServiceProxies() {
+    return this.db.prepare(`
+      SELECT
+        p.id,
+        p.terminal_session_id AS ownerSessionId,
+        p.proxy_path AS proxyPath,
+        p.target_url AS targetUrl,
+        p.sort_order AS sortOrder,
+        p.created_at AS createdAt,
+        p.updated_at AS updatedAt,
+        s.display_name AS ownerDisplayName,
+        s.owner_user_id AS ownerUserId,
+        u.username AS ownerUsername
+      FROM system_service_proxies p
+      LEFT JOIN terminal_sessions s ON s.id = p.terminal_session_id
+      LEFT JOIN users u ON u.id = s.owner_user_id
+      ORDER BY p.proxy_path COLLATE NOCASE ASC, p.sort_order ASC, p.id ASC
+    `).all();
+  }
+
+  replaceManagedServiceProxies(proxies, updatedAt = new Date().toISOString()) {
+    const entries = (Array.isArray(proxies) ? proxies : []).map((proxy, index) => ({
+      ownerSessionId: String(proxy?.ownerSessionId || '').trim() || null,
+      proxyPath: String(proxy?.proxyPath || '').trim(),
+      targetUrl: String(proxy?.targetUrl || '').trim(),
+      sortOrder: Number.isInteger(proxy?.sortOrder) ? proxy.sortOrder : index,
+    }));
+    const insert = this.db.prepare(`
+      INSERT INTO system_service_proxies (
+        terminal_session_id, proxy_path, target_url, sort_order, created_at, updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?)
+    `);
+
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare(`
+        DELETE FROM system_service_proxies
+      `).run();
+
+      entries.forEach((proxy, index) => {
+        insert.run(
+          proxy.ownerSessionId,
+          proxy.proxyPath,
+          proxy.targetUrl,
+          Number.isInteger(proxy.sortOrder) ? proxy.sortOrder : index,
+          updatedAt,
+          updatedAt,
+        );
+      });
+
+      this.syncAllTerminalSessionProxyMirrors();
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   listTerminalSessionsForUser(userId) {
     return this.db.prepare(`
       SELECT
@@ -1004,6 +1203,7 @@ class AppDatabase {
         shell,
         runtime_mode AS runtimeMode,
         startup_command AS startupCommand,
+        external_service_url AS externalServiceUrl,
         proxy_port AS proxyPort,
         proxy_path AS proxyPath,
         platform,
@@ -1030,6 +1230,7 @@ class AppDatabase {
         s.shell,
         s.runtime_mode AS runtimeMode,
         s.startup_command AS startupCommand,
+        s.external_service_url AS externalServiceUrl,
         s.proxy_port AS proxyPort,
         s.proxy_path AS proxyPath,
         s.platform,
@@ -1057,6 +1258,7 @@ class AppDatabase {
         shell,
         runtime_mode AS runtimeMode,
         startup_command AS startupCommand,
+        external_service_url AS externalServiceUrl,
         proxy_port AS proxyPort,
         proxy_path AS proxyPath,
         platform,
@@ -1083,6 +1285,7 @@ class AppDatabase {
         shell,
         runtime_mode AS runtimeMode,
         startup_command AS startupCommand,
+        external_service_url AS externalServiceUrl,
         proxy_port AS proxyPort,
         proxy_path AS proxyPath,
         platform,
@@ -1129,6 +1332,75 @@ class AppDatabase {
     `).all(userId);
   }
 
+  getTerminalRoleAccessGrant(terminalSessionId, roleKey) {
+    return this.db.prepare(`
+      SELECT
+        terminal_session_id AS terminalSessionId,
+        role_key AS roleKey,
+        permissions_json AS permissionsJson,
+        created_at AS createdAt,
+        updated_at AS updatedAt
+      FROM terminal_role_access_grants
+      WHERE terminal_session_id = ?
+        AND role_key = ?
+    `).get(terminalSessionId, roleKey);
+  }
+
+  listTerminalRoleAccessGrantsForRole(roleKey) {
+    return this.db.prepare(`
+      SELECT
+        terminal_session_id AS terminalSessionId,
+        role_key AS roleKey,
+        permissions_json AS permissionsJson,
+        created_at AS createdAt,
+        updated_at AS updatedAt
+      FROM terminal_role_access_grants
+      WHERE role_key = ?
+      ORDER BY updated_at DESC, terminal_session_id ASC
+    `).all(roleKey);
+  }
+
+  listTerminalRoleAccessGrantsForRoles(roleKeys) {
+    const normalizedRoleKeys = [...new Set((Array.isArray(roleKeys) ? roleKeys : []).filter(Boolean))];
+    if (normalizedRoleKeys.length === 0) {
+      return [];
+    }
+
+    const placeholders = normalizedRoleKeys.map(() => '?').join(', ');
+    return this.db.prepare(`
+      SELECT
+        terminal_session_id AS terminalSessionId,
+        role_key AS roleKey,
+        permissions_json AS permissionsJson,
+        created_at AS createdAt,
+        updated_at AS updatedAt
+      FROM terminal_role_access_grants
+      WHERE role_key IN (${placeholders})
+      ORDER BY updated_at DESC, terminal_session_id ASC, role_key ASC
+    `).all(...normalizedRoleKeys);
+  }
+
+  listTerminalRoleAccessGrantsForSessionAndRoles(terminalSessionId, roleKeys) {
+    const normalizedRoleKeys = [...new Set((Array.isArray(roleKeys) ? roleKeys : []).filter(Boolean))];
+    if (normalizedRoleKeys.length === 0) {
+      return [];
+    }
+
+    const placeholders = normalizedRoleKeys.map(() => '?').join(', ');
+    return this.db.prepare(`
+      SELECT
+        terminal_session_id AS terminalSessionId,
+        role_key AS roleKey,
+        permissions_json AS permissionsJson,
+        created_at AS createdAt,
+        updated_at AS updatedAt
+      FROM terminal_role_access_grants
+      WHERE terminal_session_id = ?
+        AND role_key IN (${placeholders})
+      ORDER BY updated_at DESC, role_key ASC
+    `).all(terminalSessionId, ...normalizedRoleKeys);
+  }
+
   upsertTerminalAccessGrant(record) {
     this.db.prepare(`
       INSERT INTO terminal_access_grants (
@@ -1149,12 +1421,40 @@ class AppDatabase {
     return this.getTerminalAccessGrant(record.terminalSessionId, record.userId);
   }
 
+  upsertTerminalRoleAccessGrant(record) {
+    this.db.prepare(`
+      INSERT INTO terminal_role_access_grants (
+        terminal_session_id, role_key, permissions_json, created_at, updated_at
+      )
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(terminal_session_id, role_key) DO UPDATE SET
+        permissions_json = excluded.permissions_json,
+        updated_at = excluded.updated_at
+    `).run(
+      record.terminalSessionId,
+      record.roleKey,
+      record.permissionsJson,
+      record.createdAt,
+      record.updatedAt,
+    );
+
+    return this.getTerminalRoleAccessGrant(record.terminalSessionId, record.roleKey);
+  }
+
   deleteTerminalAccessGrant(terminalSessionId, userId) {
     this.db.prepare(`
       DELETE FROM terminal_access_grants
       WHERE terminal_session_id = ?
         AND user_id = ?
     `).run(terminalSessionId, userId);
+  }
+
+  deleteTerminalRoleAccessGrant(terminalSessionId, roleKey) {
+    this.db.prepare(`
+      DELETE FROM terminal_role_access_grants
+      WHERE terminal_session_id = ?
+        AND role_key = ?
+    `).run(terminalSessionId, roleKey);
   }
 
   countActiveTerminalSessions(userId) {
@@ -1184,6 +1484,43 @@ class AppDatabase {
     `).run(...values);
   }
 
+  syncTerminalSessionProxyMirror(sessionId) {
+    const normalizedSessionId = String(sessionId || '').trim();
+    if (!normalizedSessionId) {
+      return;
+    }
+    const primaryProxy = this.db.prepare(`
+      SELECT
+        proxy_path AS proxyPath,
+        target_url AS targetUrl
+      FROM system_service_proxies
+      WHERE terminal_session_id = ?
+      ORDER BY sort_order ASC, id ASC
+      LIMIT 1
+    `).get(normalizedSessionId);
+
+    this.db.prepare(`
+      UPDATE terminal_sessions
+      SET proxy_path = ?, proxy_port = ?
+      WHERE id = ?
+    `).run(
+      primaryProxy?.proxyPath || '',
+      normalizeSqlValue(extractProxyPortFromTargetUrl(primaryProxy?.targetUrl || '')),
+      normalizedSessionId,
+    );
+  }
+
+  syncAllTerminalSessionProxyMirrors() {
+    const sessionIds = this.db.prepare(`
+      SELECT id
+      FROM terminal_sessions
+      ORDER BY created_at ASC, id ASC
+    `).all();
+    for (const row of sessionIds) {
+      this.syncTerminalSessionProxyMirror(row.id);
+    }
+  }
+
   deleteTerminalSession(id) {
     this.db.prepare(`
       DELETE FROM attach_tokens
@@ -1192,6 +1529,16 @@ class AppDatabase {
 
     this.db.prepare(`
       DELETE FROM terminal_access_grants
+      WHERE terminal_session_id = ?
+    `).run(id);
+
+    this.db.prepare(`
+      DELETE FROM terminal_role_access_grants
+      WHERE terminal_session_id = ?
+    `).run(id);
+
+    this.db.prepare(`
+      DELETE FROM system_service_proxies
       WHERE terminal_session_id = ?
     `).run(id);
 
@@ -1212,6 +1559,7 @@ class AppDatabase {
         shell,
         runtime_mode AS runtimeMode,
         startup_command AS startupCommand,
+        external_service_url AS externalServiceUrl,
         proxy_port AS proxyPort,
         proxy_path AS proxyPath,
         platform,
@@ -1234,7 +1582,7 @@ class AppDatabase {
         p.id,
         p.terminal_session_id AS terminalSessionId,
         p.proxy_path AS proxyPath,
-        p.proxy_port AS proxyPort,
+        p.target_url AS targetUrl,
         p.sort_order AS sortOrder,
         p.created_at AS createdAt,
         p.updated_at AS updatedAt,
@@ -1246,6 +1594,7 @@ class AppDatabase {
         s.shell,
         s.runtime_mode AS runtimeMode,
         s.startup_command AS startupCommand,
+        s.external_service_url AS externalServiceUrl,
         s.platform,
         s.tmux_session_name AS tmuxSessionName,
         s.created_at AS sessionCreatedAt,
@@ -1253,7 +1602,7 @@ class AppDatabase {
         s.closed_at AS closedAt,
         s.exit_reason AS exitReason,
         s.active_connection_count AS activeConnectionCount
-      FROM terminal_service_proxies p
+      FROM system_service_proxies p
       JOIN terminal_sessions s ON s.id = p.terminal_session_id
       WHERE p.proxy_path = ?
       COLLATE NOCASE
@@ -1265,6 +1614,7 @@ class AppDatabase {
     return this.db.prepare(`
       SELECT
         id,
+        terminal_session_id AS ownerSessionId,
         proxy_path AS proxyPath,
         target_url AS targetUrl,
         sort_order AS sortOrder,
@@ -1272,6 +1622,29 @@ class AppDatabase {
         updated_at AS updatedAt
       FROM system_service_proxies
       WHERE proxy_path = ?
+        AND (terminal_session_id IS NULL OR terminal_session_id = '')
+      COLLATE NOCASE
+      LIMIT 1
+    `).get(proxyPath);
+  }
+
+  getManagedServiceProxyByPath(proxyPath) {
+    return this.db.prepare(`
+      SELECT
+        p.id,
+        p.terminal_session_id AS ownerSessionId,
+        p.proxy_path AS proxyPath,
+        p.target_url AS targetUrl,
+        p.sort_order AS sortOrder,
+        p.created_at AS createdAt,
+        p.updated_at AS updatedAt,
+        s.display_name AS ownerDisplayName,
+        s.owner_user_id AS ownerUserId,
+        u.username AS ownerUsername
+      FROM system_service_proxies p
+      LEFT JOIN terminal_sessions s ON s.id = p.terminal_session_id
+      LEFT JOIN users u ON u.id = s.owner_user_id
+      WHERE p.proxy_path = ?
       COLLATE NOCASE
       LIMIT 1
     `).get(proxyPath);
@@ -1288,6 +1661,7 @@ class AppDatabase {
         shell,
         runtime_mode AS runtimeMode,
         startup_command AS startupCommand,
+        external_service_url AS externalServiceUrl,
         proxy_port AS proxyPort,
         proxy_path AS proxyPath,
         platform,
@@ -1310,7 +1684,7 @@ class AppDatabase {
         p.id,
         p.terminal_session_id AS terminalSessionId,
         p.proxy_path AS proxyPath,
-        p.proxy_port AS proxyPort,
+        p.target_url AS targetUrl,
         p.sort_order AS sortOrder,
         p.created_at AS createdAt,
         p.updated_at AS updatedAt,
@@ -1321,6 +1695,7 @@ class AppDatabase {
         s.shell,
         s.runtime_mode AS runtimeMode,
         s.startup_command AS startupCommand,
+        s.external_service_url AS externalServiceUrl,
         s.platform,
         s.tmux_session_name AS tmuxSessionName,
         s.created_at AS sessionCreatedAt,
@@ -1328,8 +1703,10 @@ class AppDatabase {
         s.closed_at AS closedAt,
         s.exit_reason AS exitReason,
         s.active_connection_count AS activeConnectionCount
-      FROM terminal_service_proxies p
+      FROM system_service_proxies p
       JOIN terminal_sessions s ON s.id = p.terminal_session_id
+      WHERE p.terminal_session_id IS NOT NULL
+        AND p.terminal_session_id != ''
       ORDER BY p.proxy_path COLLATE NOCASE ASC, p.sort_order ASC, p.id ASC
     `).all();
   }
@@ -1509,6 +1886,40 @@ function buildCombinedPermissionsForRoleKeys(roleKeys, db) {
     }
   }
   return combined;
+}
+
+function mergeTerminalAccessPermissions(currentPermissions, nextPermissions) {
+  const merged = {
+    ...parseTerminalAccessJson(JSON.stringify(currentPermissions || {})),
+  };
+  const resolvedNextPermissions = parseTerminalAccessJson(JSON.stringify(nextPermissions || {}));
+  for (const [permissionKey, enabled] of Object.entries(resolvedNextPermissions)) {
+    merged[permissionKey] = Boolean(merged[permissionKey] || enabled);
+  }
+  return merged;
+}
+
+function extractProxyPortFromTargetUrl(targetUrl) {
+  const raw = String(targetUrl || '').trim();
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = new URL(raw);
+    const explicitPort = Number.parseInt(parsed.port || '', 10);
+    if (Number.isInteger(explicitPort) && explicitPort >= 1 && explicitPort <= 65535) {
+      return explicitPort;
+    }
+    if (parsed.protocol === 'https:') {
+      return 443;
+    }
+    if (parsed.protocol === 'http:') {
+      return 80;
+    }
+  } catch (error) {
+    return null;
+  }
+  return null;
 }
 
 module.exports = {

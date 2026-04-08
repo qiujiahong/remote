@@ -218,6 +218,7 @@
 - [implementation_gap_analysis_20260403_231025.md](./tasks/implementation_gap_analysis_20260403_231025.md)
 - [verification_matrix_and_platform_plan_20260403_231026.md](./tasks/verification_matrix_and_platform_plan_20260403_231026.md)
 - [documentation_handoff_cleanup_20260403_231027.md](./tasks/documentation_handoff_cleanup_20260403_231027.md)
+- [workspace_route_restore_and_menu_url_suffix_20260408_111722.md](./tasks/workspace_route_restore_and_menu_url_suffix_20260408_111722.md)
 
 ### 8.2 已归档任务
 
@@ -261,6 +262,11 @@
 - [secondary_button_contrast_fix_20260405_063054.md](./achieved_tasks/secondary_button_contrast_fix_20260405_063054.md)
 - [system_service_proxy_configuration_20260405_064751.md](./achieved_tasks/system_service_proxy_configuration_20260405_064751.md)
 - [system_proxy_visibility_and_button_contrast_20260405_072308.md](./achieved_tasks/system_proxy_visibility_and_button_contrast_20260405_072308.md)
+- [mobile_terminal_height_20260405_082453.md](./achieved_tasks/mobile_terminal_height_20260405_082453.md)
+- [workspace_ui_and_terminal_external_url_20260405_171950.md](./achieved_tasks/workspace_ui_and_terminal_external_url_20260405_171950.md)
+- [role_permission_matrix_and_secondary_style_20260405_181101.md](./achieved_tasks/role_permission_matrix_and_secondary_style_20260405_181101.md)
+- [permission_role_search_and_role_terminal_acl_20260405_184600.md](./achieved_tasks/permission_role_search_and_role_terminal_acl_20260405_184600.md)
+- [sqlite_to_postgres_migration_and_prd_publish_20260408_112859.md](./achieved_tasks/sqlite_to_postgres_migration_and_prd_publish_20260408_112859.md)
 
 ### 8.3 当前阶段进度
 
@@ -298,7 +304,16 @@
 - `TASK-043` 已修复浅色面板中的次级按钮对比度问题，避免 `清空` 等按钮出现浅底白字
 - `TASK-044` 已把开发服务代理迁到系统配置层，终端配置弹窗不再维护服务代理；系统代理现支持多条“路径 -> 完整目标 URL”映射并兼容历史代理迁移
 - `TASK-045` 已把系统代理配置抬升为系统配置页中的独立区块，并继续收口浅灰底按钮的可读性；“返回工作台”现使用带图标的高对比按钮
+- `TASK-046` 已提升移动端终端主舞台高度，窄屏下终端区域不再被顶部导航挤压得过矮
+- `TASK-047` 已补齐终端会话级“外网服务地址”配置与顶部快捷入口；系统配置页“返回工作台”现收口为纯图标按钮，`button.secondary` 也按新视觉基线更新
+- `TASK-048` 已按新的角色矩阵重构权限管理页与服务端校验；`member` 默认仅开放终端会话、系统介绍和我的信息相关能力，系统配置/用户管理/角色管理/权限管理/审计日志默认关闭；“终端会话（全部终端）”现独立为一组角色级全局权限，`button.secondary` 也继续调浅到更轻的透明白底
+- `TASK-049` 已把权限页角色切换改成“搜索 + 下拉选择”交互，移除系统配置内多余英文辅助标题；终端会话权限也已从按用户配置改为按角色配置，角色即使暂未绑定用户也可预先维护逐会话 ACL
+- `TASK-050` 已压缩权限页终端会话权限卡片，并为当前激活的终端标签增加明显图标标识；上半区角色切换也已收口为单个可搜索输入
+- `TASK-051` 已修复共享终端被旧全局 `terminal.restart` 检查误拦的问题；角色编辑中的成员列表现支持搜索添加，权限页上半区标题统一为“权限管理”，终端重开与结束也已合并为单个生命周期 ACL
+- `TASK-052` 已把工作台中的“新建终端 / 文件模式 / VS Code 打开”等按钮改为无权限直接隐藏，并补齐会话列表、附着、文件模式和编辑器调用的服务端权限校验，避免越权访问
+- `TASK-072` 已补齐生产 SQLite -> PostgreSQL 的迁移脚本、`rda` schema 隔离策略和 PRD 发布前置步骤；当前生产 SQLite 业务数据已完成一次迁移并完成正式发布验证
 - 当前活动任务扩展为 `TASK-008` 到 `TASK-011`，覆盖跨平台验证、现状差距分析、验证矩阵整理和文档收口
+- 当前活动任务新增 `TASK-071`，覆盖工作台 URL 恢复
 - `TASK-008` 仍阻塞于 Linux / WSL 实机环境缺失，`TASK-009` 到 `TASK-011` 用于先完成分析与交付准备
 
 ## 9. MVP 汇总

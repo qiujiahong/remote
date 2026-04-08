@@ -28,3 +28,6 @@
 
 - 这组需求重点是部署方式、平台适配和长期演进空间。
 - 多机分布式部署不是当前阶段目标。
+- 当前实现仍以本机单实例为主，但允许通过项目级 `.env.prd` 与 `.env.dev` 配置文件，以及本地 Docker 容器补充部署辅助能力；项目内声明的环境变量应优先于用户当前 shell 的同名变量。
+- 当前 macOS PRD 发布前，应先按 `.env.prd` 执行一次 SQLite -> PostgreSQL 迁移，把现网 SQLite 业务数据写入 `POSTGRES_DB` 下的独立 `POSTGRES_SCHEMA`，避免覆盖目标库已有 `public` 业务表。
+- PostgreSQL 辅助容器在本仓库内继续区分生产库 `remote` 与开发库 `remote_dev`，但每次启动与系统配置展示都只读取当前环境文件中的单个 `POSTGRES_DB`；开发库可通过显式初始化脚本从生产库复制结构与数据。

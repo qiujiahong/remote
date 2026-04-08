@@ -1,6 +1,5 @@
 const { WebSocketServer } = require('ws');
 const { parseCookies, stripBasePath } = require('./http-utils');
-const { hasPermission } = require('./permissions');
 
 function createTerminalGateway({ server, authService, sessionManager, config, logger }) {
   const wss = new WebSocketServer({ noServer: true });
@@ -57,16 +56,6 @@ function createTerminalGateway({ server, authService, sessionManager, config, lo
           }
 
           const context = requestContextFromUpgrade(req);
-          if (!hasPermission(user, 'terminal.connect')) {
-            ws.send(JSON.stringify({
-              type: 'error',
-              code: 'PERMISSION_DENIED',
-              message: 'Terminal connect permission is required',
-            }));
-            ws.close(4403, 'Permission denied');
-            return;
-          }
-
           const tokenAccepted = authService.consumeAttachToken({
             userId: user.id,
             terminalSessionId: message.sessionId,

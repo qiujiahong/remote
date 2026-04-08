@@ -3,11 +3,21 @@ const os = require('node:os');
 const path = require('node:path');
 const {
   fullTerminalAccessPermissions,
+  hasPermission,
   normalizeTerminalAccessPermissions,
+  parsePermissionsJson,
+  parseRoleKeysJson,
   parseTerminalAccessJson,
   stringifyTerminalAccessPermissions,
 } = require('./permissions');
 const { createId } = require('./security');
+const { normalizeExternalServiceUrl } = require('./external-service-url');
+const {
+  buildLoopbackServiceProxyTargetUrl,
+  normalizeServiceProxyPath,
+  normalizeServiceProxyTargetPort,
+  normalizeServiceProxyTargetUrl,
+} = require('./service-proxy-config');
 const { resolveWorkspacePath, resolveWorkspaceRoot } = require('./workspace-paths');
 const { cleanupWorkspaceSandbox, prepareWorkspaceSandbox } = require('./workspace-sandbox');
 
@@ -24,6 +34,7 @@ class TerminalSessionManager {
 
   listSessions(userId) {
     const viewer = this.db.getUserById?.(userId);
+    assertWorkspaceSessionsViewPermission(viewer);
     if (viewer?.role === 'admin') {
       return this.db.listAllTerminalSessions()
         .map((session) => {
@@ -40,6 +51,7 @@ class TerminalSessionManager {
         .sort(compareSessionsByCreatedAtDesc);
     }
 
+    const viewerRoleKeys = getNonAdminRoleKeys(viewer);
     const sessions = [];
     const ownedSessions = this.db.listTerminalSessionsForUser(userId);
     const ownedSessionIds = new Set();
@@ -56,15 +68,22 @@ class TerminalSessionManager {
       });
     }
 
-    for (const grant of this.db.listTerminalAccessGrantsForUser(userId)) {
-      if (ownedSessionIds.has(grant.terminalSessionId)) {
+    const grantsBySessionId = new Map();
+    for (const grant of this.db.listTerminalRoleAccessGrantsForRoles(viewerRoleKeys)) {
+      const permissions = mergeTerminalAccessPermissions(
+        grantsBySessionId.get(grant.terminalSessionId),
+        parseTerminalAccessJson(grant.permissionsJson),
+      );
+      if (hasAnyTerminalAccess(permissions)) {
+        grantsBySessionId.set(grant.terminalSessionId, permissions);
+      }
+    }
+
+    for (const [terminalSessionId, permissions] of grantsBySessionId.entries()) {
+      if (ownedSessionIds.has(terminalSessionId)) {
         continue;
       }
-      const permissions = parseTerminalAccessJson(grant.permissionsJson);
-      if (!hasAnyTerminalAccess(permissions)) {
-        continue;
-      }
-      const session = this.db.getTerminalSessionById(grant.terminalSessionId);
+      const session = this.db.getTerminalSessionById(terminalSessionId);
       if (!session) {
         continue;
       }
@@ -89,25 +108,30 @@ class TerminalSessionManager {
       .sort(compareSessionsByCreatedAtDesc);
   }
 
-  listSessionsForPermissionConfig(targetUserId) {
+  listSessionsForPermissionConfig(targetRoleKey) {
+    const role = this.db.getRoleByKey?.(targetRoleKey);
+    if (!role || targetRoleKey === 'admin') {
+      const error = new Error('Role not found');
+      error.statusCode = 404;
+      error.code = 'ROLE_NOT_FOUND';
+      throw error;
+    }
+
     const grantsBySessionId = new Map(
-      this.db.listTerminalAccessGrantsForUser(targetUserId)
+      this.db.listTerminalRoleAccessGrantsForRole(targetRoleKey)
         .map((grant) => [grant.terminalSessionId, parseTerminalAccessJson(grant.permissionsJson)]),
     );
 
     return this.db.listAllTerminalSessions()
       .map((session) => {
         const reconciled = this.reconcileSessionState(session);
-        const isOwner = session.ownerUserId === targetUserId;
-        const permissions = isOwner
-          ? fullTerminalAccessPermissions()
-          : normalizeTerminalAccessPermissions(grantsBySessionId.get(session.id));
+        const permissions = normalizeTerminalAccessPermissions(grantsBySessionId.get(session.id));
         return {
           ...reconciled,
           ownerUsername: session.ownerUsername,
           access: {
-            isOwner,
-            shared: !isOwner && hasAnyTerminalAccess(permissions),
+            isOwner: false,
+            shared: hasAnyTerminalAccess(permissions),
             permissions,
           },
         };
@@ -115,12 +139,12 @@ class TerminalSessionManager {
       .sort(compareSessionsByCreatedAtDesc);
   }
 
-  updateTerminalAccess({ actorUserId, targetUserId, grants, context }) {
-    const targetUser = this.db.getUserById(targetUserId);
-    if (!targetUser) {
-      const error = new Error('User not found');
+  updateTerminalAccess({ actorUserId, targetRoleKey, grants, context }) {
+    const targetRole = this.db.getRoleByKey?.(targetRoleKey);
+    if (!targetRole || targetRoleKey === 'admin') {
+      const error = new Error('Role not found');
       error.statusCode = 404;
-      error.code = 'USER_NOT_FOUND';
+      error.code = 'ROLE_NOT_FOUND';
       throw error;
     }
 
@@ -139,16 +163,11 @@ class TerminalSessionManager {
         throw error;
       }
 
-      if (session.ownerUserId === targetUserId) {
-        nextGrants.set(sessionId, null);
-        continue;
-      }
-
       const permissions = normalizeTerminalAccessPermissions(grant.permissions);
       nextGrants.set(sessionId, hasAnyTerminalAccess(permissions) ? permissions : null);
     }
 
-    const existingGrants = this.db.listTerminalAccessGrantsForUser(targetUserId);
+    const existingGrants = this.db.listTerminalRoleAccessGrantsForRole(targetRoleKey);
     const now = new Date().toISOString();
 
     for (const grant of existingGrants) {
@@ -156,18 +175,18 @@ class TerminalSessionManager {
       if (nextPermissions) {
         continue;
       }
-      this.db.deleteTerminalAccessGrant(grant.terminalSessionId, targetUserId);
+      this.db.deleteTerminalRoleAccessGrant(grant.terminalSessionId, targetRoleKey);
     }
 
     for (const [sessionId, permissions] of nextGrants.entries()) {
       if (!permissions) {
-        this.db.deleteTerminalAccessGrant(sessionId, targetUserId);
+        this.db.deleteTerminalRoleAccessGrant(sessionId, targetRoleKey);
         continue;
       }
 
-      this.db.upsertTerminalAccessGrant({
+      this.db.upsertTerminalRoleAccessGrant({
         terminalSessionId: sessionId,
-        userId: targetUserId,
+        roleKey: targetRoleKey,
         permissionsJson: stringifyTerminalAccessPermissions(permissions),
         createdAt: now,
         updatedAt: now,
@@ -178,15 +197,16 @@ class TerminalSessionManager {
       userId: actorUserId,
       context,
       eventType: 'terminal.access.updated',
-      targetType: 'user',
-      targetId: String(targetUserId),
+      targetType: 'role',
+      targetId: targetRoleKey,
       result: 'success',
       metadata: {
+        roleKey: targetRoleKey,
         sessionCount: [...nextGrants.values()].filter(Boolean).length,
       },
     });
 
-    return this.listSessionsForPermissionConfig(targetUserId);
+    return this.listSessionsForPermissionConfig(targetRoleKey);
   }
 
   createSession({
@@ -196,6 +216,7 @@ class TerminalSessionManager {
     shell,
     runtimeMode,
     startupCommand,
+    externalServiceUrl,
     proxyPath,
     proxyPort,
     serviceProxies,
@@ -223,8 +244,9 @@ class TerminalSessionManager {
     const resolvedShell = shell || this.config.defaultShell;
     const resolvedRuntimeMode = normalizeRuntimeMode(runtimeMode);
     const nextDisplayName = normalizeSessionDisplayName(displayName || path.basename(resolvedCwd) || 'terminal');
+    const nextExternalServiceUrl = normalizeExternalServiceUrl(externalServiceUrl);
     const nextServiceProxies = normalizeServiceProxies(serviceProxies, { proxyPath, proxyPort });
-    const primaryProxy = nextServiceProxies[0] || { proxyPath: '', proxyPort: null };
+    const primaryProxy = nextServiceProxies[0] || { proxyPath: '', targetUrl: '' };
     this.assertUniqueDisplayName(userId, nextDisplayName);
     this.assertUniqueServiceProxies(nextServiceProxies);
     const id = createId();
@@ -242,8 +264,9 @@ class TerminalSessionManager {
         shell: resolvedShell,
         runtimeMode: resolvedRuntimeMode,
         startupCommand: String(startupCommand || ''),
+        externalServiceUrl: nextExternalServiceUrl,
         proxyPath: primaryProxy.proxyPath,
-        proxyPort: primaryProxy.proxyPort,
+        proxyPort: extractProxyPortFromTargetUrl(primaryProxy.targetUrl),
         platform: os.platform(),
         tmuxSessionName,
         createdAt: now,
@@ -272,8 +295,9 @@ class TerminalSessionManager {
           shell: resolvedShell,
           runtimeMode: resolvedRuntimeMode,
           startupCommand: String(startupCommand || ''),
+          externalServiceUrl: nextExternalServiceUrl,
           proxyPath: primaryProxy.proxyPath,
-          proxyPort: primaryProxy.proxyPort,
+          targetUrl: primaryProxy.targetUrl,
           serviceProxies: nextServiceProxies,
         },
       });
@@ -298,6 +322,7 @@ class TerminalSessionManager {
     shell,
     runtimeMode,
     startupCommand,
+    externalServiceUrl,
     proxyPath,
     proxyPort,
     serviceProxies,
@@ -319,8 +344,9 @@ class TerminalSessionManager {
     const resolvedRuntimeMode = normalizeRuntimeMode(runtimeMode || session.runtimeMode);
     const nextDisplayName = normalizeSessionDisplayName(displayName || path.basename(resolvedCwd) || session.displayName || 'terminal');
     const nextStartupCommand = String(startupCommand || '');
+    const nextExternalServiceUrl = normalizeExternalServiceUrl(externalServiceUrl);
     const nextServiceProxies = normalizeServiceProxies(serviceProxies, { proxyPath, proxyPort });
-    const primaryProxy = nextServiceProxies[0] || { proxyPath: '', proxyPort: null };
+    const primaryProxy = nextServiceProxies[0] || { proxyPath: '', targetUrl: '' };
     this.assertUniqueDisplayName(session.ownerUserId, nextDisplayName, session.id);
     this.assertUniqueServiceProxies(nextServiceProxies, session.id);
 
@@ -331,8 +357,9 @@ class TerminalSessionManager {
         shell: resolvedShell,
         runtimeMode: resolvedRuntimeMode,
         startupCommand: nextStartupCommand,
+        externalServiceUrl: nextExternalServiceUrl,
         proxyPath: primaryProxy.proxyPath,
-        proxyPort: primaryProxy.proxyPort,
+        proxyPort: extractProxyPortFromTargetUrl(primaryProxy.targetUrl),
       });
       this.db.replaceTerminalServiceProxies(session.id, nextServiceProxies, new Date().toISOString());
     } catch (error) {
@@ -351,8 +378,9 @@ class TerminalSessionManager {
         shell: resolvedShell,
         runtimeMode: resolvedRuntimeMode,
         startupCommand: nextStartupCommand,
+        externalServiceUrl: nextExternalServiceUrl,
         proxyPath: primaryProxy.proxyPath,
-        proxyPort: primaryProxy.proxyPort,
+        targetUrl: primaryProxy.targetUrl,
         serviceProxies: nextServiceProxies,
       },
     });
@@ -361,7 +389,7 @@ class TerminalSessionManager {
   }
 
   restartSession({ userId, sessionId, context }) {
-    const session = this.reconcileSessionState(this.assertSessionPermission(userId, sessionId, 'terminal.configure'));
+    const session = this.reconcileSessionState(this.assertSessionPermission(userId, sessionId, 'terminal.lifecycle'));
     if (!['EXITED', 'ERROR'].includes(session.status)) {
       return session;
     }
@@ -414,7 +442,11 @@ class TerminalSessionManager {
   }
 
   getCurrentWorkingDirectory({ userId, sessionId }) {
-    const session = this.reconcileSessionState(this.assertSessionPermission(userId, sessionId, 'terminal.connect'));
+    const session = this.reconcileSessionState(this.assertSessionAnyPermission(
+      userId,
+      sessionId,
+      ['terminal.connect', 'files.view', 'terminal.editor'],
+    ));
     if (['EXITED', 'ERROR'].includes(session.status)) {
       const error = new Error('Terminal session already ended');
       error.statusCode = 410;
@@ -445,7 +477,7 @@ class TerminalSessionManager {
   }
 
   closeSession({ userId, sessionId, context }) {
-    const session = this.assertSessionPermission(userId, sessionId, 'terminal.close');
+    const session = this.assertSessionPermission(userId, sessionId, 'terminal.lifecycle');
     this.db.updateTerminalSessionState(session.id, {
       status: 'CLOSING',
     });
@@ -582,6 +614,9 @@ class TerminalSessionManager {
   }
 
   getSessionAccess(userId, sessionId) {
+    const viewer = this.db.getUserById?.(userId);
+    assertWorkspaceSessionsViewPermission(viewer);
+
     const session = this.db.getTerminalSessionById(sessionId);
     if (!session) {
       const error = new Error('Terminal session not found');
@@ -590,7 +625,6 @@ class TerminalSessionManager {
       throw error;
     }
 
-    const viewer = this.db.getUserById?.(userId);
     if (viewer?.role === 'admin') {
       return {
         session,
@@ -613,15 +647,18 @@ class TerminalSessionManager {
       };
     }
 
-    const grant = this.db.getTerminalAccessGrant(sessionId, userId);
-    if (!grant) {
+    const grants = this.db.listTerminalRoleAccessGrantsForSessionAndRoles(sessionId, getNonAdminRoleKeys(viewer));
+    if (grants.length === 0) {
       const error = new Error('Terminal session not found');
       error.statusCode = 404;
       error.code = 'SESSION_NOT_FOUND';
       throw error;
     }
 
-    const permissions = parseTerminalAccessJson(grant.permissionsJson);
+    const permissions = grants.reduce(
+      (currentPermissions, grant) => mergeTerminalAccessPermissions(currentPermissions, parseTerminalAccessJson(grant.permissionsJson)),
+      null,
+    );
     if (!hasAnyTerminalAccess(permissions)) {
       const error = new Error('Terminal session not found');
       error.statusCode = 404;
@@ -642,6 +679,18 @@ class TerminalSessionManager {
   assertSessionPermission(userId, sessionId, permissionKey) {
     const { session, access } = this.getSessionAccess(userId, sessionId);
     if (!permissionKey || access.isOwner || access.permissions?.[permissionKey]) {
+      return session;
+    }
+
+    const error = new Error('Permission denied for this terminal');
+    error.statusCode = 403;
+    error.code = 'PERMISSION_DENIED';
+    throw error;
+  }
+
+  assertSessionAnyPermission(userId, sessionId, permissionKeys) {
+    const { session, access } = this.getSessionAccess(userId, sessionId);
+    if (access.isOwner || (Array.isArray(permissionKeys) && permissionKeys.some((permissionKey) => access.permissions?.[permissionKey]))) {
       return session;
     }
 
@@ -801,8 +850,8 @@ class TerminalSessionManager {
       }
       seenPaths.add(key);
 
-      const conflict = this.db.getTerminalServiceProxyByPath?.(proxy.proxyPath);
-      if (!conflict || String(conflict.terminalSessionId || conflict.sessionId || '') === String(excludeSessionId || '')) {
+      const conflict = this.db.getManagedServiceProxyByPath?.(proxy.proxyPath);
+      if (!conflict || String(conflict.ownerSessionId || conflict.terminalSessionId || conflict.sessionId || '') === String(excludeSessionId || '')) {
         continue;
       }
 
@@ -855,6 +904,40 @@ function hasAnyTerminalAccess(permissions) {
   return Object.values(permissions || {}).some(Boolean);
 }
 
+function assertWorkspaceSessionsViewPermission(user) {
+  if (hasWorkspaceSessionsViewPermission(user)) {
+    return;
+  }
+
+  const error = new Error('Workspace session view permission is required');
+  error.statusCode = 403;
+  error.code = 'PERMISSION_DENIED';
+  throw error;
+}
+
+function hasWorkspaceSessionsViewPermission(user) {
+  if (!user) {
+    return false;
+  }
+  if (user.permissionsJson !== undefined && user.permissions === undefined) {
+    const permissions = parsePermissionsJson(user.permissionsJson, user.role || 'member');
+    return Boolean(permissions['workspace.sessions.view']);
+  }
+  return hasPermission(user, 'workspace.sessions.view');
+}
+
+function mergeTerminalAccessPermissions(currentPermissions, nextPermissions) {
+  const merged = normalizeTerminalAccessPermissions(currentPermissions || {});
+  for (const [permissionKey, enabled] of Object.entries(normalizeTerminalAccessPermissions(nextPermissions || {}))) {
+    merged[permissionKey] = Boolean(merged[permissionKey] || enabled);
+  }
+  return merged;
+}
+
+function getNonAdminRoleKeys(user) {
+  return parseRoleKeysJson(user?.roleKeysJson, user?.role).filter((roleKey) => roleKey !== 'admin');
+}
+
 function compareSessionsByCreatedAtDesc(left, right) {
   return Date.parse(right.createdAt || 0) - Date.parse(left.createdAt || 0);
 }
@@ -878,8 +961,10 @@ function normalizeTerminalSessionWriteError(error) {
 
   if (String(error?.message || '').includes('idx_terminal_sessions_proxy_path_nocase')
     || String(error?.message || '').includes('idx_terminal_service_proxies_path_nocase')
+    || String(error?.message || '').includes('idx_system_service_proxies_path_nocase')
     || String(error?.message || '').includes('UNIQUE constraint failed: terminal_sessions.proxy_path')
-    || String(error?.message || '').includes('UNIQUE constraint failed: terminal_service_proxies.proxy_path')) {
+    || String(error?.message || '').includes('UNIQUE constraint failed: terminal_service_proxies.proxy_path')
+    || String(error?.message || '').includes('UNIQUE constraint failed: system_service_proxies.proxy_path')) {
     const conflict = new Error('代理路径已存在');
     conflict.statusCode = 409;
     conflict.code = 'TERMINAL_PROXY_PATH_CONFLICT';
@@ -890,69 +975,85 @@ function normalizeTerminalSessionWriteError(error) {
 }
 
 function normalizeProxyPort(value) {
-  if (value === undefined || value === null || value === '') {
-    return null;
-  }
-  const parsed = Number.parseInt(String(value), 10);
-  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
-    const error = new Error('代理端口必须是 1-65535 的整数');
-    error.statusCode = 400;
-    error.code = 'TERMINAL_PROXY_PORT_INVALID';
-    throw error;
-  }
-  return parsed;
+  return normalizeServiceProxyTargetPort(value);
 }
 
 function normalizeProxyPath(value) {
-  const raw = String(value || '').trim();
-  if (!raw) {
-    return '';
+  try {
+    return normalizeServiceProxyPath(value);
+  } catch (error) {
+    const invalid = new Error(error.message || '代理路径不合法');
+    invalid.statusCode = 400;
+    invalid.code = 'TERMINAL_PROXY_PATH_INVALID';
+    throw invalid;
   }
+}
 
-  const normalized = raw.startsWith('/') ? raw : `/${raw}`;
-  const collapsed = normalized.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || '/';
-  const reservedPrefixes = ['/api', '/favicon.ico', '/healthz', '/ide', '/readyz', '/remote', '/ws'];
-  if (collapsed === '/' || reservedPrefixes.some((prefix) => collapsed === prefix || collapsed.startsWith(`${prefix}/`))) {
-    const error = new Error('代理路径不能占用系统根路径');
-    error.statusCode = 400;
-    error.code = 'TERMINAL_PROXY_PATH_INVALID';
-    throw error;
+function normalizeProxyTargetUrl(value) {
+  try {
+    return normalizeServiceProxyTargetUrl(value);
+  } catch (error) {
+    const invalid = new Error(error.message || '代理目标地址不合法');
+    invalid.statusCode = 400;
+    invalid.code = 'TERMINAL_PROXY_TARGET_INVALID';
+    throw invalid;
   }
-  if (!/^\/[A-Za-z0-9._~/-]*$/.test(collapsed)) {
-    const error = new Error('代理路径只能包含字母、数字、-、_、. 和 /');
-    error.statusCode = 400;
-    error.code = 'TERMINAL_PROXY_PATH_INVALID';
-    throw error;
-  }
-  return collapsed;
 }
 
 function normalizeServiceProxies(serviceProxies, legacyProxy = {}) {
   const source = Array.isArray(serviceProxies) && serviceProxies.length > 0
     ? serviceProxies
-    : ((legacyProxy.proxyPath || legacyProxy.proxyPort)
-      ? [{ proxyPath: legacyProxy.proxyPath, proxyPort: legacyProxy.proxyPort }]
+    : ((legacyProxy.proxyPath || legacyProxy.proxyPort || legacyProxy.targetUrl)
+      ? [{ proxyPath: legacyProxy.proxyPath, proxyPort: legacyProxy.proxyPort, targetUrl: legacyProxy.targetUrl }]
       : []);
 
   const normalized = [];
   for (const proxy of source) {
     const nextProxyPath = normalizeProxyPath(proxy?.proxyPath);
-    const nextProxyPort = normalizeProxyPort(proxy?.proxyPort);
-    if (!nextProxyPath && nextProxyPort === null) {
+    const nextTargetUrl = proxy?.targetUrl
+      ? normalizeProxyTargetUrl(proxy.targetUrl)
+      : buildLoopbackServiceProxyTargetUrl({
+        proxyPath: nextProxyPath,
+        proxyPort: normalizeProxyPort(proxy?.proxyPort),
+      });
+    if (!nextProxyPath && !nextTargetUrl) {
       continue;
     }
-    if (!nextProxyPath || nextProxyPort === null) {
-      const error = new Error('每条代理配置都必须同时填写代理路径和代理端口');
+    if (!nextProxyPath || !nextTargetUrl) {
+      const error = new Error('每条代理配置都必须同时填写代理路径和代理目标地址');
       error.statusCode = 400;
       error.code = 'TERMINAL_PROXY_CONFIG_INCOMPLETE';
       throw error;
     }
     normalized.push({
       proxyPath: nextProxyPath,
-      proxyPort: nextProxyPort,
+      targetUrl: nextTargetUrl,
     });
   }
   return normalized;
+}
+
+function extractProxyPortFromTargetUrl(targetUrl) {
+  const raw = String(targetUrl || '').trim();
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = new URL(raw);
+    const explicitPort = Number.parseInt(parsed.port || '', 10);
+    if (Number.isInteger(explicitPort) && explicitPort >= 1 && explicitPort <= 65535) {
+      return explicitPort;
+    }
+    if (parsed.protocol === 'https:') {
+      return 443;
+    }
+    if (parsed.protocol === 'http:') {
+      return 80;
+    }
+  } catch (error) {
+    return null;
+  }
+  return null;
 }
 
 module.exports = {

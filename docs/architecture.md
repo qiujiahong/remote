@@ -291,6 +291,8 @@
 | `TASK-009` | 现状盘点与需求差距分析 | 进行中 | 需求对齐、阶段差距、任务重排 | [implementation_gap_analysis_20260403_231025.md](./tasks/implementation_gap_analysis_20260403_231025.md) |
 | `TASK-010` | 验证矩阵与跨平台补测计划 | 待开始 | 验证矩阵、平台补测计划 | [verification_matrix_and_platform_plan_20260403_231026.md](./tasks/verification_matrix_and_platform_plan_20260403_231026.md) |
 | `TASK-011` | 交付文档收口与操作指引整理 | 进行中 | README、主文档索引、交接文档 | [documentation_handoff_cleanup_20260403_231027.md](./tasks/documentation_handoff_cleanup_20260403_231027.md) |
+| `TASK-071` | 工作台路由恢复与菜单 URL 尾缀 | 进行中 | Runtime Routing, Web App | [workspace_route_restore_and_menu_url_suffix_20260408_111722.md](./tasks/workspace_route_restore_and_menu_url_suffix_20260408_111722.md) |
+| `TASK-072` | SQLite 到 PostgreSQL 迁移与 PRD 发布 | 已归档 | Storage Migration, Runtime Packaging | [sqlite_to_postgres_migration_and_prd_publish_20260408_112859.md](./achieved_tasks/sqlite_to_postgres_migration_and_prd_publish_20260408_112859.md) |
 | `TASK-012` | 工作台文件模式与交互优化实现 | 已归档 | Web App, File API, Auth Dialog | [workspace_file_mode_and_ui_refinements_20260404_001316.md](./achieved_tasks/workspace_file_mode_and_ui_refinements_20260404_001316.md) |
 | `TASK-013` | 工作台 Finder 文件视图与编辑器侧车增强 | 已归档 | Web App, File API, code-server Sidecar | [workspace_file_mode_and_editor_sidecar_20260404_061918.md](./achieved_tasks/workspace_file_mode_and_editor_sidecar_20260404_061918.md) |
 | `TASK-014` | code-server 接通与工作目录交互收口 | 已归档 | code-server Sidecar, Web App, File API | [workspace_code_server_and_workdir_refinement_20260404_064352.md](./achieved_tasks/workspace_code_server_and_workdir_refinement_20260404_064352.md) |
@@ -325,6 +327,13 @@
 | `TASK-043` | 次级按钮浅底可读性修复 | 已归档 | Web App, Workspace UX | [secondary_button_contrast_fix_20260405_063054.md](./achieved_tasks/secondary_button_contrast_fix_20260405_063054.md) |
 | `TASK-044` | 系统级代理配置迁移与终端代理入口下线 | 已归档 | Runtime Routing, System Settings, Config Bundle, Web App | [system_service_proxy_configuration_20260405_064751.md](./achieved_tasks/system_service_proxy_configuration_20260405_064751.md) |
 | `TASK-045` | 系统代理区块显性化与浅底按钮对比度续修 | 已归档 | Web App, System Settings, Workspace UX | [system_proxy_visibility_and_button_contrast_20260405_072308.md](./achieved_tasks/system_proxy_visibility_and_button_contrast_20260405_072308.md) |
+| `TASK-046` | 移动端终端窗口高度抬升 | 已归档 | Web App, Responsive Workspace UX | [mobile_terminal_height_20260405_082453.md](./achieved_tasks/mobile_terminal_height_20260405_082453.md) |
+| `TASK-047` | 工作台 UI 收口与终端外网服务地址 | 已归档 | Web App, Session Metadata, Config Bundle, Responsive Workspace UX | [workspace_ui_and_terminal_external_url_20260405_171950.md](./achieved_tasks/workspace_ui_and_terminal_external_url_20260405_171950.md) |
+| `TASK-048` | 角色权限矩阵与次级按钮样式调整 | 已归档 | Auth Service, Web App, Auth Console UX | [role_permission_matrix_and_secondary_style_20260405_181101.md](./achieved_tasks/role_permission_matrix_and_secondary_style_20260405_181101.md) |
+| `TASK-049` | 权限页角色搜索与角色级终端 ACL | 已归档 | Auth Service, Web App, Auth Console UX, Terminal ACL | [permission_role_search_and_role_terminal_acl_20260405_184600.md](./achieved_tasks/permission_role_search_and_role_terminal_acl_20260405_184600.md) |
+| `TASK-050` | 权限页压缩与激活终端标签指示 | 已归档 | Web App, Auth Console UX, Terminal ACL | [permission_compaction_and_active_tab_indicator_20260405_200841.md](./achieved_tasks/permission_compaction_and_active_tab_indicator_20260405_200841.md) |
+| `TASK-051` | 角色成员搜索与终端生命周期权限收口 | 已归档 | Auth Service, Web App, Auth Console UX, Terminal ACL | [role_member_search_and_terminal_lifecycle_acl_20260405_210435.md](./achieved_tasks/role_member_search_and_terminal_lifecycle_acl_20260405_210435.md) |
+| `TASK-052` | 工作台按钮显隐与会话权限防越权收口 | 已归档 | Web App, Auth Service, Terminal ACL, WebSocket Gateway | [workspace_button_visibility_and_session_guardrails_20260405_220152.md](./achieved_tasks/workspace_button_visibility_and_session_guardrails_20260405_220152.md) |
 
 ## 13. 当前阶段范围
 
@@ -347,7 +356,7 @@
 - 当前 macOS 宿主机已安装并接通 `code-server`，编辑器侧车通过同端口代理复用工作台登录态，无需二次密码
 - 当前实现已补齐系统配置、多用户与权限配置，以及工作目录沙箱
 - 当前工作台已收口为“终端主舞台 + 独立文件模式 + 全屏系统配置中心”，并补齐品牌标识与系统介绍页
-- 当前实现已补齐终端级共享 ACL，支持按用户配置可访问终端及其终端/文件明细权限；受限 shell 也已恢复上键历史能力
+- 当前实现已补齐终端级共享 ACL，支持按角色配置可访问终端及其终端/文件明细权限；受限 shell 也已恢复上键历史能力
 - 当前实现已补齐 `/remote/` 基础路径、首次改密、工作目录自动创建、Codex 推荐命令模板和四平台发布打包脚本
 - 当前实现已完成终端特殊键链路硬化；浏览器侧上下键不再在普通 shell 中回显 `^[[A`，zsh 受限 shell 显式加载 `complist` 并绑定 `Tab` / `Shift-Tab`
 - 当前实现已补齐终端列表搜索、拖拽排序、状态灯和右键操作
@@ -369,6 +378,11 @@
 - 当前浅色内容区里的次级按钮已统一为浅底深字，`清空`、`取消` 等按钮不再出现低对比度；暗色侧栏页脚保留独立高对比按钮样式
 - 当前开发服务代理已从会话级配置迁移到系统配置层，系统代理支持多条“路径 -> 完整目标 URL”映射；终端配置弹窗不再维护代理，旧代理会在升级时自动迁入系统代理表
 - 当前系统配置页已把系统代理配置抬升为独立区块，并在空配置时保留空白编辑行；“返回工作台”与浅灰底次级按钮也已继续收口到高对比样式
+- 当前移动端工作台已为终端主舞台补齐独立最小高度约束，窄屏下终端区域会保留更高的可视面积
+- 当前终端配置已支持保存会话级外网服务地址，并在终端工具栏展示独立“外网服务”入口；该字段只做快捷跳转，不参与系统代理转发
+- 当前角色权限矩阵已收口为“菜单权限 / 页面操作权限 / 终端会话查看新增 + 会话级 ACL”模型；`member` 默认仅开放终端会话、系统介绍和我的信息相关能力，共享终端访问需同时满足角色级权限和会话 ACL 双层校验
+- 当前权限管理页已移除冗余英文辅助标题，角色切换改为“搜索 + 下拉选择”交互；角色编辑弹窗中的成员列表也支持搜索后直接加人；工作台内终端会话权限现按角色维护，角色即使暂未绑定用户也可预先配置逐会话 ACL，且重开与结束已合并为单个生命周期权限位
+- 当前工作台中的“新建终端 / 文件模式 / VS Code 打开”等按钮已按权限直接隐藏；服务端对会话列表、附着、文件模式和编辑器调用继续执行全局会话查看权限与具体会话 ACL 的双层校验
 - 当前工作阶段已从核心实现切换为分析、验证与交付收口
 - Linux / WSL 的实机部署验证仍待完成，验证矩阵和文档收口作为并行工作推进
 

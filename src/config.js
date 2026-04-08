@@ -3,6 +3,94 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
+function resolveProjectEnvFile(rootDir) {
+  const explicitEnvFile = String(process.env.RDA_ENV_FILE || '').trim();
+  if (explicitEnvFile) {
+    return path.isAbsolute(explicitEnvFile)
+      ? explicitEnvFile
+      : path.resolve(rootDir, explicitEnvFile);
+  }
+
+  const envName = normalizeEnvName(process.env.RDA_ENV_NAME || process.env.NODE_ENV || 'dev');
+  const candidates = [
+    path.join(rootDir, `.env.${envName}`),
+  ];
+
+  if (envName !== 'prd') {
+    candidates.push(path.join(rootDir, '.env.dev'));
+  }
+
+  if (envName === 'prd') {
+    candidates.push(path.join(rootDir, '.env.production'));
+  } else {
+    candidates.push(path.join(rootDir, '.env.development'));
+  }
+
+  candidates.push(path.join(rootDir, '.env'));
+  return candidates.find((candidate) => fs.existsSync(candidate));
+}
+
+function loadProjectEnv(rootDir) {
+  const envFile = resolveProjectEnvFile(rootDir);
+  if (!envFile || !fs.existsSync(envFile)) {
+    return;
+  }
+
+  const content = fs.readFileSync(envFile, 'utf8');
+  for (const line of content.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) {
+      continue;
+    }
+
+    const normalized = trimmed.startsWith('export ') ? trimmed.slice(7).trim() : trimmed;
+    const separatorIndex = normalized.indexOf('=');
+    if (separatorIndex <= 0) {
+      continue;
+    }
+
+    const key = normalized.slice(0, separatorIndex).trim();
+    const rawValue = normalized.slice(separatorIndex + 1).trim();
+    if (!key) {
+      continue;
+    }
+
+    process.env[key] = parseEnvValue(rawValue);
+  }
+}
+
+function parseEnvValue(value) {
+  if (!value) {
+    return '';
+  }
+
+  const firstChar = value[0];
+  const lastChar = value[value.length - 1];
+  if ((firstChar === '"' && lastChar === '"') || (firstChar === '\'' && lastChar === '\'')) {
+    return value.slice(1, -1);
+  }
+
+  return value;
+}
+
+function maskSecret(value) {
+  const raw = String(value || '').trim();
+  if (!raw) {
+    return '';
+  }
+  return '*'.repeat(Math.max(8, Math.min(raw.length, 16)));
+}
+
+function buildDatabaseConfigView(config) {
+  return {
+    host: config.postgresHost,
+    port: config.postgresPort,
+    user: config.postgresUser,
+    passwordMasked: maskSecret(config.postgresPassword),
+    database: config.postgresDatabase,
+  };
+}
+
 function readBoolean(value, fallback) {
   if (value === undefined) {
     return fallback;
@@ -16,8 +104,26 @@ function readNumber(value, fallback) {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+function normalizeEnvName(value) {
+  const raw = String(value || '').trim().toLowerCase();
+  if (!raw) {
+    return 'dev';
+  }
+
+  if (raw === 'production' || raw === 'prod' || raw === 'prd') {
+    return 'prd';
+  }
+
+  if (raw === 'development' || raw === 'develop' || raw === 'dev') {
+    return 'dev';
+  }
+
+  return raw;
+}
+
 function createConfig() {
   const rootDir = process.cwd();
+  loadProjectEnv(rootDir);
   const runtimeDir = path.resolve(process.env.RDA_RUNTIME_DIR || path.join(rootDir, '.runtime'));
   const publicDir = path.join(rootDir, 'public');
   const cookieName = process.env.RDA_COOKIE_NAME || 'rda_session';
@@ -29,6 +135,13 @@ function createConfig() {
     runtimeDir,
     dataDir: runtimeDir,
     databasePath: path.resolve(process.env.RDA_DATABASE_PATH || path.join(runtimeDir, 'app.sqlite')),
+    postgresDatabase: process.env.POSTGRES_DB || 'remote',
+    postgresHost: process.env.POSTGRES_HOST || '127.0.0.1',
+    postgresPassword: process.env.POSTGRES_PASSWORD || '',
+    postgresPort: readNumber(process.env.POSTGRES_PORT, 5432),
+    postgresSourceDatabase: process.env.POSTGRES_SOURCE_DB || '',
+    postgresUser: process.env.POSTGRES_USER || '',
+    postgresVolumePath: process.env.POSTGRES_VOLUME_PATH || '',
     tmuxBinary: resolveCommandPath(process.env.RDA_TMUX_BINARY || 'tmux'),
     tmuxSocketPath: path.resolve(process.env.RDA_TMUX_SOCKET_PATH || path.join(runtimeDir, 'tmux.sock')),
     host: process.env.HOST || process.env.RDA_HOST || '127.0.0.1',
@@ -87,5 +200,8 @@ function resolveCommandPath(command) {
 }
 
 module.exports = {
+  buildDatabaseConfigView,
   createConfig,
+  loadProjectEnv,
+  maskSecret,
 };

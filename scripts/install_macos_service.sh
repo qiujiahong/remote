@@ -24,6 +24,12 @@ ditto "$PROJECT_DIR/node_modules" "$APP_DIR/node_modules"
 cp "$PROJECT_DIR/package.json" "$APP_DIR/package.json"
 cp "$PROJECT_DIR/package-lock.json" "$APP_DIR/package-lock.json"
 cp "$PROJECT_DIR/.gitignore" "$APP_DIR/.gitignore"
+if [ -f "$PROJECT_DIR/.env.dev" ]; then
+  cp "$PROJECT_DIR/.env.dev" "$APP_DIR/.env.dev"
+fi
+if [ -f "$PROJECT_DIR/.env.prd" ]; then
+  cp "$PROJECT_DIR/.env.prd" "$APP_DIR/.env.prd"
+fi
 find "$APP_DIR/node_modules/node-pty" -name spawn-helper -exec chmod +x {} \; 2>/dev/null || true
 
 if [ -f "$PROJECT_DIR/.runtime/app.sqlite" ] && [ ! -f "$RUNTIME_DIR/app.sqlite" ]; then

@@ -65,6 +65,29 @@ function normalizeServiceProxyTargetUrl(value) {
   return `${parsed.protocol}//${parsed.host}${normalizedPath}`;
 }
 
+function normalizeServiceProxyTargetPort(value) {
+  if (value === undefined || value === null || value === '') {
+    return null;
+  }
+  const parsed = Number.parseInt(String(value), 10);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+    const error = new Error('代理端口必须是 1-65535 的整数');
+    error.statusCode = 400;
+    error.code = 'SYSTEM_PROXY_TARGET_INVALID';
+    throw error;
+  }
+  return parsed;
+}
+
+function buildLoopbackServiceProxyTargetUrl({ proxyPath, proxyPort }) {
+  const normalizedPath = normalizeServiceProxyPath(proxyPath);
+  const normalizedPort = normalizeServiceProxyTargetPort(proxyPort);
+  if (!normalizedPath || normalizedPort === null) {
+    return '';
+  }
+  return `http://127.0.0.1:${normalizedPort}${normalizedPath}`;
+}
+
 function normalizeServiceProxies(input) {
   const seenPaths = new Set();
   const normalized = [];
@@ -115,6 +138,8 @@ function defaultPortForProtocol(protocol) {
 }
 
 module.exports = {
+  buildLoopbackServiceProxyTargetUrl,
+  normalizeServiceProxyTargetPort,
   normalizeServiceProxies,
   normalizeServiceProxyPath,
   normalizeServiceProxyTargetUrl,

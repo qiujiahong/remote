@@ -28,3 +28,8 @@
 - MVP 以“元数据 + 关键事件”作为存储重点。
 - 终端原始输出不作为当前阶段的主存储对象。
 - 当前实现已提供 `audit_logs` 查询接口与系统配置内的审计日志页，但仍不记录终端命令全文或逐字符输入。
+- MVP 主存储仍为 SQLite；若为后续验证或迁移准备本地 PostgreSQL 容器，该容器不作为当前版本的必需运行依赖。
+- PostgreSQL 辅助环境需至少保留生产库 `remote` 和开发库 `remote_dev`；项目通过 `.env.prd` 与 `.env.dev` 分别声明当前环境使用的单个 `POSTGRES_DB`，开发库可通过脚本从生产库重建，用于验证和演练。
+- 当前 SQLite -> PostgreSQL 迁移会把应用数据写入 `POSTGRES_DB` 下的独立 `POSTGRES_SCHEMA`，默认是 `rda`，以避开目标库历史遗留的 `public` 表。
+- 发布 PRD 前应先显式执行 SQLite -> PostgreSQL 迁移脚本；迁移完成后继续按既有链路发布，运行时主存储仍保持 SQLite，不直接切换到 PostgreSQL。
+- 系统配置页应仅展示当前环境所使用的 PostgreSQL 连接摘要，但只允许查看，不允许在页面内直接修改；密码等敏感字段必须以星号脱敏显示。

@@ -10,38 +10,63 @@
   </head>
   <body>
     <div id="app">
-      <section id="login-view" class="view">
-        <div class="card login-card">
-          <div class="brand-shell login-brand">
-            <img src="logo.svg" alt="RDA" class="brand-logo">
-            <div>
-              <span class="brand-kicker">Remote Dev Assistant</span>
-              <h1>远程开发控制台</h1>
+      <section id="login-view" class="view login-view">
+        <div class="login-shell">
+          <section class="login-showcase">
+            <div class="login-showcase-surface">
+              <div class="brand-shell login-brand">
+                <img src="logo.svg" alt="RDA" class="brand-logo">
+                <div>
+                  <span class="brand-kicker">Remote Dev Assistant</span>
+                  <h1>远程开发控制台</h1>
+                </div>
+              </div>
+              <p class="login-eyebrow">Browser Workspace</p>
+              <h2>把终端、文件浏览和 VS Code 工作入口收在同一个浏览器界面。</h2>
+              <p class="login-intro">
+                面向当前这台开发机的统一控制台，支持多终端并行、断线重连、文件浏览，以及同端口打开编辑器工作区。
+              </p>
+              <div class="login-feature-grid">
+                <article class="login-feature-card">
+                  <strong>终端工作台</strong>
+                  <span>多会话、断线恢复、开发工具兼容终端，继续接管正在运行的任务。</span>
+                </article>
+                <article class="login-feature-card">
+                  <strong>文件模式</strong>
+                  <span>类 Finder 列表浏览、目录切换、右键操作和受控工作目录边界。</span>
+                </article>
+                <article class="login-feature-card">
+                  <strong>VS Code</strong>
+                  <span>从当前工作区直接打开编辑器入口，继续沿用同端口代理与登录态。</span>
+                </article>
+                <article class="login-feature-card">
+                  <strong>运行安全</strong>
+                  <span>登录鉴权、工作目录边界控制、tmux 会话保活与恢复链路分离。</span>
+                </article>
+              </div>
             </div>
-          </div>
-          <p>登录后访问浏览器终端、文件工作区与系统配置中心。</p>
-          <div class="login-note-grid">
-            <article class="login-note-card">
-              <strong>终端工作台</strong>
-              <span>多会话、断线恢复、开发工具兼容终端。</span>
-            </article>
-            <article class="login-note-card">
-              <strong>文件模式</strong>
-              <span>类 Finder 列表浏览、右键管理与 VS Code 打开。</span>
-            </article>
-          </div>
-          <form id="login-form">
-            <label>
-              用户名
-              <input id="username" name="username" type="text" autocomplete="username" placeholder="输入用户名">
-            </label>
-            <label>
-              密码
-              <input id="password" name="password" type="password" autocomplete="current-password" placeholder="输入密码">
-            </label>
-            <button type="submit">登录</button>
-          </form>
-          <p id="login-error" class="error-text"></p>
+          </section>
+
+          <section class="card login-panel">
+            <div class="login-panel-header">
+              <span class="brand-kicker">Secure Access</span>
+              <h2>登录系统</h2>
+              <p>使用已分配账号进入工作台，继续访问当前机器上的终端、文件浏览和编辑器入口。</p>
+            </div>
+            <form id="login-form" class="login-form">
+              <label>
+                用户名
+                <input id="username" name="username" type="text" autocomplete="username" placeholder="输入用户名">
+              </label>
+              <label>
+                密码
+                <input id="password" name="password" type="password" autocomplete="current-password" placeholder="输入密码">
+              </label>
+              <button type="submit">登录</button>
+            </form>
+            <p id="login-error" class="error-text"></p>
+            <p class="login-panel-note">如需修改密码，可在登录后进入“我的信息”进行更新。</p>
+          </section>
         </div>
       </section>
 
@@ -80,7 +105,6 @@
               </div>
             </div>
             <div class="workspace-actions">
-              <div id="proxy-url-link" class="proxy-url-list hidden"></div>
               <button id="open-workspace-editor-button" class="secondary workspace-action-pill">VS Code 打开</button>
               <button id="terminal-mode-button" type="button" class="secondary mode-button workspace-action-pill active">终端模式</button>
               <button id="file-mode-button" type="button" class="secondary mode-button workspace-action-pill">文件模式</button>
@@ -261,14 +285,11 @@
               </div>
             </nav>
             <div class="settings-sidebar-footer">
-              <button id="settings-close" type="button" class="secondary settings-sidebar-close">
+              <button id="settings-close" type="button" class="secondary settings-sidebar-close" aria-label="返回工作台" title="返回工作台">
                 <svg viewBox="0 0 20 20" aria-hidden="true">
                   <path d="M8.78 4.47a.75.75 0 0 1 0 1.06L5.31 9h9.94a.75.75 0 0 1 0 1.5H5.31l3.47 3.47a.75.75 0 1 1-1.06 1.06l-4.75-4.75a.75.75 0 0 1 0-1.06l4.75-4.75a.75.75 0 0 1 1.06 0Z"/>
                 </svg>
-                <span>返回工作台</span>
               </button>
-              <span>Control Console</span>
-              <small>Local-first workspace administration</small>
             </div>
           </div>
         </aside>
@@ -277,7 +298,6 @@
             <section id="settings-page-overview" class="settings-page">
               <div class="settings-block intro-hero">
                 <div>
-                  <span class="brand-kicker">System Overview</span>
                   <h4>系统介绍</h4>
                 </div>
                 <p>
@@ -306,11 +326,16 @@
                     </label>
                   </div>
                   <div class="settings-block">
+                    <div class="settings-block-header">
+                      <h4>数据库配置</h4>
+                    </div>
+                    <div id="database-config-grid" class="database-config-grid"></div>
+                  </div>
+                  <div class="settings-block">
                     <div class="settings-panel-toolbar">
                       <div>
-                        <span class="brand-kicker">System Proxy</span>
                         <h4>系统代理配置</h4>
-                        <p class="session-meta">可配置多个根路径代理，例如 `/dagent -> http://localhost:10003/dagent`，也支持 `http://localhost:10002/rules/` 这类同端口反向代理目标。</p>
+                        <p class="session-meta">可配置多个根路径代理；归属终端留空表示系统代理。代理路径在全系统范围内保持唯一。</p>
                       </div>
                       <p id="service-proxy-summary" class="settings-inline-status"></p>
                     </div>
@@ -327,7 +352,6 @@
                 <div class="settings-block">
                   <div class="settings-panel-toolbar">
                     <div>
-                      <span class="brand-kicker">Migration Bundle</span>
                       <h4>配置导出 / 导入</h4>
                       <p class="session-meta">导出系统基础配置、角色配置和选定终端。导入时先分析差异，再确认覆盖策略。</p>
                     </div>
@@ -359,7 +383,6 @@
                 <section id="config-import-review" class="settings-block hidden">
                   <div class="settings-panel-toolbar">
                     <div>
-                      <span class="brand-kicker">Import Review</span>
                       <h4>导入确认</h4>
                       <p class="session-meta">系统配置差异默认保留当前机器值；遇到重名或冲突时可在下方单独选择。</p>
                     </div>
@@ -417,7 +440,6 @@
               <div class="settings-block user-directory-card">
                 <div class="settings-panel-toolbar">
                   <div>
-                    <span class="brand-kicker">User Management</span>
                     <h4>用户管理</h4>
                     <p class="session-meta">管理员账号固定拥有全量权限，不可在这里编辑或删除。</p>
                   </div>
@@ -443,7 +465,6 @@
               <div class="settings-block user-directory-card">
                 <div class="settings-panel-toolbar">
                   <div>
-                    <span class="brand-kicker">Role Management</span>
                     <h4>角色管理</h4>
                     <p class="session-meta">维护角色名称、角色成员与角色对应的权限入口。</p>
                   </div>
@@ -462,16 +483,20 @@
                   <div class="settings-block user-directory-card">
                     <div class="settings-panel-toolbar">
                       <div>
-                        <span class="brand-kicker">Workspace & Menu Permission Management</span>
-                        <h4>菜单与工作台权限</h4>
-                        <p class="session-meta">按角色配置菜单权限和工作台全局权限；具体终端会话权限在下方单独配置。</p>
+                        <h4>权限管理</h4>
                       </div>
                       <div class="settings-toolbar-actions">
                         <p id="permission-management-status" class="settings-inline-status"></p>
                         <button id="permission-save" type="submit">保存工作台权限</button>
                       </div>
                     </div>
-                    <div id="permission-role-list" class="settings-role-switch-list"></div>
+                    <div class="settings-role-picker">
+                      <label class="settings-search-shell">
+                        <span>角色</span>
+                        <input id="permission-role-input" type="search" list="permission-role-options" placeholder="搜索并选择角色">
+                        <datalist id="permission-role-options"></datalist>
+                      </label>
+                    </div>
                     <div id="permission-grid" class="permission-grid"></div>
                   </div>
                 </form>
@@ -479,16 +504,13 @@
                   <div class="settings-block user-directory-card">
                     <div class="settings-panel-toolbar">
                       <div>
-                        <span class="brand-kicker">Terminal Session ACL</span>
                         <h4>终端会话权限</h4>
-                        <p class="session-meta">按用户查看终端会话列表，并为每个会话配置细粒度访问权限。</p>
                       </div>
                       <div class="settings-toolbar-actions">
                         <p id="terminal-access-status" class="settings-inline-status"></p>
                         <button id="terminal-access-save" type="submit">保存会话权限</button>
                       </div>
                     </div>
-                    <div id="terminal-access-user-list" class="settings-role-switch-list"></div>
                     <div id="terminal-access-grid" class="terminal-access-grid"></div>
                   </div>
                 </form>
@@ -499,7 +521,6 @@
               <div class="settings-block audit-shell-card">
                 <div class="settings-panel-toolbar">
                   <div>
-                    <span class="brand-kicker">Audit Center</span>
                     <h4>审计日志</h4>
                     <p class="session-meta">展示最近的认证、会话和权限变更事件。</p>
                   </div>
@@ -522,43 +543,65 @@
         <div class="session-modal-header">
           <div>
             <span class="brand-kicker">Terminal Configuration</span>
-            <h3 id="session-config-title">终端配置</h3>
+            <h3 id="session-config-title">编辑终端</h3>
           </div>
           <button id="session-config-cancel-top" type="button" class="secondary">关闭</button>
         </div>
-        <div class="session-config-grid">
-          <section class="settings-block">
+        <div class="session-config-content">
+          <div class="session-config-grid">
+            <section class="settings-block session-info-block">
             <div class="settings-block-header">
               <h4>基础信息</h4>
               <p class="session-meta">工作目录超出系统工作目录根时会被拒绝；不存在的目录会自动创建。</p>
             </div>
-            <label>
-              终端名称
-              <input id="config-display-name" name="displayName" type="text" placeholder="可选">
-            </label>
-            <label>
-              工作目录
-              <input id="config-cwd" name="cwd" type="text" required>
-            </label>
-            <label>
-              启动 Shell
-              <input id="config-shell" name="shell" type="text" required>
-            </label>
+            <div class="session-config-fields">
+              <label>
+                终端名称
+                <input id="config-display-name" name="displayName" type="text" placeholder="可选">
+              </label>
+              <label>
+                工作目录
+                <input id="config-cwd" name="cwd" type="text" required>
+              </label>
+              <label>
+                启动 Shell
+                <input id="config-shell" name="shell" type="text" required>
+              </label>
+              <label>
+                外网服务地址
+                <input id="config-external-service-url" name="externalServiceUrl" type="url" placeholder="例如 https://demo.example.com">
+              </label>
+            </div>
             <input id="config-runtime-mode" name="runtimeMode" type="hidden" value="tooling">
+            </section>
+          </div>
+          <section class="settings-block session-command-block session-startup-block">
+            <label class="session-command-label">
+              <span class="session-command-label-row">
+                <span>启动后执行命令</span>
+                <span class="inline-tag-list">
+                  <button type="button" class="secondary inline-tag-button" data-startup-preset="codex-dev">Codex 开发</button>
+                  <button type="button" class="secondary inline-tag-button" data-startup-preset="blank">清空</button>
+                </span>
+              </span>
+              <textarea id="config-startup-command" name="startupCommand" rows="12" placeholder="可留空，支持多行"></textarea>
+            </label>
+          </section>
+          <section class="settings-block session-command-block session-proxy-block">
+            <div class="settings-panel-toolbar">
+              <div>
+                <h4>代理配置</h4>
+                <p class="session-meta session-proxy-copy">每个终端可配置多条代理，和系统配置使用同一套“代理路径 + 完整目标地址”规则；代理路径全系统唯一。</p>
+              </div>
+              <p id="config-service-proxy-status" class="settings-inline-status"></p>
+            </div>
+            <div id="config-service-proxy-list" class="service-proxy-list"></div>
+            <div class="service-proxy-actions">
+              <button id="config-service-proxy-add" type="button" class="secondary">添加代理</button>
+              <button id="config-service-proxy-copy-prompt" type="button" class="secondary">生成代理提示词</button>
+            </div>
           </section>
         </div>
-        <section class="settings-block session-command-block">
-          <label class="session-command-label">
-            <span class="session-command-label-row">
-              <span>启动后执行命令</span>
-              <span class="inline-tag-list">
-                <button type="button" class="secondary inline-tag-button" data-startup-preset="codex-dev">Codex 开发</button>
-                <button type="button" class="secondary inline-tag-button" data-startup-preset="blank">清空</button>
-              </span>
-            </span>
-            <textarea id="config-startup-command" name="startupCommand" rows="12" placeholder="可留空，支持多行"></textarea>
-          </label>
-        </section>
         <div class="session-modal-actions">
           <button id="session-config-cancel" type="button" class="secondary">取消</button>
           <button id="session-config-submit" type="submit">保存</button>
@@ -570,7 +613,6 @@
       <form id="user-editor-form" class="session-modal-card" method="dialog">
         <div class="session-modal-header">
           <div>
-            <span class="brand-kicker">User Editor</span>
             <h3 id="user-editor-title">新增用户</h3>
           </div>
           <button id="user-editor-cancel-top" type="button" class="secondary">关闭</button>
@@ -605,7 +647,6 @@
       <form id="role-editor-form" class="session-modal-card" method="dialog">
         <div class="session-modal-header">
           <div>
-            <span class="brand-kicker">Role Editor</span>
             <h3 id="role-editor-title">新增角色</h3>
           </div>
           <button id="role-editor-cancel-top" type="button" class="secondary">关闭</button>
@@ -625,6 +666,10 @@
             <h4>角色成员</h4>
             <p id="role-editor-member-hint" class="session-meta">可直接把用户加入当前角色；移出自定义角色的用户会自动回到成员角色。</p>
           </div>
+          <label class="settings-search-shell settings-search-shell-inline">
+            <span>搜索用户</span>
+            <input id="role-editor-member-search" type="search" placeholder="搜索用户名或角色">
+          </label>
           <div id="role-editor-member-grid" class="role-member-grid"></div>
         </div>
         <p id="role-editor-status" class="session-meta"></p>

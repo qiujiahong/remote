@@ -1,4 +1,5 @@
 const path = require('node:path');
+const { normalizeExternalServiceUrl } = require('./external-service-url');
 const { parsePermissionsJson } = require('./permissions');
 const { normalizeServiceProxyPath, normalizeServiceProxyTargetUrl } = require('./service-proxy-config');
 
@@ -19,8 +20,10 @@ class ConfigBundleService {
       selectedSessions.push({
         cwd: session.cwd,
         displayName: session.displayName,
+        externalServiceUrl: session.externalServiceUrl || '',
         runtimeMode: 'tooling',
         shell: session.shell,
+        serviceProxies: listSessionServiceProxies(this.db, session.id),
         startupCommand: session.startupCommand || '',
       });
     }
@@ -196,8 +199,10 @@ class ConfigBundleService {
         context,
         cwd: mappedCwd,
         displayName: nextDisplayName,
+        externalServiceUrl: importedSession.externalServiceUrl,
         runtimeMode: 'tooling',
         shell: importedSession.shell,
+        serviceProxies: importedSession.serviceProxies,
         startupCommand: importedSession.startupCommand,
         userId: actorUserId,
       });
@@ -271,8 +276,9 @@ function normalizeImportedSessions(input) {
       return {
         cwd: path.resolve(String(session?.cwd || '/')),
         displayName: String(session?.displayName || '').trim(),
+        externalServiceUrl: normalizeImportedExternalServiceUrl(session?.externalServiceUrl),
         proxyPath: serviceProxies[0]?.proxyPath || '',
-        proxyPort: serviceProxies[0]?.proxyPort ?? null,
+        targetUrl: serviceProxies[0]?.targetUrl || '',
         runtimeMode: 'tooling',
         shell: String(session?.shell || '/bin/zsh').trim() || '/bin/zsh',
         serviceProxies,
@@ -285,18 +291,19 @@ function normalizeImportedSessions(input) {
 function normalizeImportedServiceProxies(session) {
   const rawList = Array.isArray(session?.serviceProxies) && session.serviceProxies.length > 0
     ? session.serviceProxies
-    : ((session?.proxyPath || session?.proxyPort)
-      ? [{ proxyPath: session.proxyPath, proxyPort: session.proxyPort }]
+    : ((session?.proxyPath || session?.targetUrl || session?.proxyPort)
+      ? [{ proxyPath: session.proxyPath, targetUrl: session.targetUrl, proxyPort: session.proxyPort }]
       : []);
   const seenPaths = new Set();
   const normalized = [];
   for (const proxy of rawList) {
     const proxyPath = normalizeImportedProxyPath(proxy?.proxyPath);
-    const proxyPort = normalizeImportedProxyPort(proxy?.proxyPort);
-    if (!proxyPath && proxyPort === null) {
+    const targetUrl = normalizeImportedTargetUrl(proxy?.targetUrl)
+      || buildLegacyImportedTargetUrl(proxyPath, proxy?.proxyPort);
+    if (!proxyPath && !targetUrl) {
       continue;
     }
-    if (!proxyPath || proxyPort === null) {
+    if (!proxyPath || !targetUrl) {
       continue;
     }
     const key = proxyPath.toLowerCase();
@@ -304,7 +311,7 @@ function normalizeImportedServiceProxies(session) {
       continue;
     }
     seenPaths.add(key);
-    normalized.push({ proxyPath, proxyPort });
+    normalized.push({ proxyPath, targetUrl });
   }
   return normalized;
 }
@@ -366,7 +373,10 @@ function projectImportedCwd({ importedCwd, importedRoot, currentRoot }) {
 function isSessionEquivalent(existingSession, importedSession) {
   return String(existingSession.displayName || '') === String(importedSession.displayName || '')
     && path.resolve(String(existingSession.cwd || '/')) === path.resolve(String(importedSession.cwd || '/'))
+    && String(existingSession.externalServiceUrl || '') === String(importedSession.externalServiceUrl || '')
     && String(existingSession.shell || '') === String(importedSession.shell || '')
+    && serializeComparableValue(normalizeComparableServiceProxies(existingSession.serviceProxies, existingSession))
+      === serializeComparableValue(normalizeComparableServiceProxies(importedSession.serviceProxies, importedSession))
     && String(existingSession.startupCommand || '') === String(importedSession.startupCommand || '');
 }
 
@@ -414,8 +424,9 @@ function collectLegacySessionServiceProxies(sessions) {
   for (const session of Array.isArray(sessions) ? sessions : []) {
     for (const proxy of Array.isArray(session?.serviceProxies) ? session.serviceProxies : []) {
       const proxyPath = normalizeImportedProxyPath(proxy?.proxyPath);
-      const proxyPort = normalizeImportedProxyPort(proxy?.proxyPort);
-      if (!proxyPath || proxyPort === null) {
+      const targetUrl = normalizeImportedTargetUrl(proxy?.targetUrl)
+        || buildLegacyImportedTargetUrl(proxyPath, proxy?.proxyPort);
+      if (!proxyPath || !targetUrl) {
         continue;
       }
       const key = proxyPath.toLowerCase();
@@ -425,7 +436,7 @@ function collectLegacySessionServiceProxies(sessions) {
       seenPaths.add(key);
       normalized.push({
         proxyPath,
-        targetUrl: `http://127.0.0.1:${proxyPort}${proxyPath}`,
+        targetUrl,
       });
     }
   }
@@ -449,17 +460,18 @@ function resolveImportServiceProxies(serviceProxies, db) {
   const seenPaths = new Set();
   for (const proxy of Array.isArray(serviceProxies) ? serviceProxies : []) {
     const proxyPath = normalizeImportedProxyPath(proxy?.proxyPath);
-    const proxyPort = normalizeImportedProxyPort(proxy?.proxyPort);
-    if (!proxyPath || proxyPort === null) {
+    const targetUrl = normalizeImportedTargetUrl(proxy?.targetUrl)
+      || buildLegacyImportedTargetUrl(proxyPath, proxy?.proxyPort);
+    if (!proxyPath || !targetUrl) {
       continue;
     }
     const key = proxyPath.toLowerCase();
-    if (seenPaths.has(key) || db.getTerminalServiceProxyByPath(proxyPath)) {
+    if (seenPaths.has(key) || db.getManagedServiceProxyByPath(proxyPath)) {
       droppedProxyPaths.push(proxyPath);
       continue;
     }
     seenPaths.add(key);
-    nextServiceProxies.push({ proxyPath, proxyPort });
+    nextServiceProxies.push({ proxyPath, targetUrl });
   }
   return {
     droppedProxyPaths,
@@ -471,7 +483,7 @@ function listSessionServiceProxies(db, sessionId) {
   return db.listTerminalServiceProxiesForSession(sessionId)
     .map((proxy) => ({
       proxyPath: proxy.proxyPath,
-      proxyPort: proxy.proxyPort,
+      targetUrl: proxy.targetUrl,
     }));
 }
 
@@ -483,7 +495,7 @@ function hydrateSessionWithServiceProxies(session, db) {
   return {
     ...session,
     proxyPath: session.proxyPath || serviceProxies[0]?.proxyPath || '',
-    proxyPort: session.proxyPort ?? serviceProxies[0]?.proxyPort ?? null,
+    targetUrl: session.targetUrl || serviceProxies[0]?.targetUrl || '',
     serviceProxies,
   };
 }
@@ -497,17 +509,17 @@ function findImportProxyConflicts(serviceProxies, db, excludeSessionId = null) {
       continue;
     }
     seenPaths.add(proxyPath.toLowerCase());
-    const existing = db.getTerminalServiceProxyByPath(proxyPath);
+    const existing = db.getManagedServiceProxyByPath(proxyPath);
     if (!existing) {
       continue;
     }
-    if (String(existing.terminalSessionId || existing.sessionId || '') === String(excludeSessionId || '')) {
+    if (String(existing.ownerSessionId || existing.terminalSessionId || existing.sessionId || '') === String(excludeSessionId || '')) {
       continue;
     }
     conflicts.push({
       proxyPath,
-      proxyPort: existing.proxyPort,
-      terminalSessionId: existing.terminalSessionId || existing.sessionId,
+      targetUrl: existing.targetUrl,
+      terminalSessionId: existing.ownerSessionId || existing.terminalSessionId || existing.sessionId,
     });
   }
   return conflicts;
@@ -517,13 +529,15 @@ function normalizeComparableServiceProxies(serviceProxies, legacySession = {}) {
   if (Array.isArray(serviceProxies) && serviceProxies.length > 0) {
     return serviceProxies.map((proxy) => ({
       proxyPath: normalizeImportedProxyPath(proxy?.proxyPath),
-      proxyPort: normalizeImportedProxyPort(proxy?.proxyPort),
+      targetUrl: normalizeImportedTargetUrl(proxy?.targetUrl)
+        || buildLegacyImportedTargetUrl(proxy?.proxyPath, proxy?.proxyPort),
     }));
   }
-  if (legacySession.proxyPath || legacySession.proxyPort) {
+  if (legacySession.proxyPath || legacySession.targetUrl || legacySession.proxyPort) {
     return [{
       proxyPath: normalizeImportedProxyPath(legacySession.proxyPath),
-      proxyPort: normalizeImportedProxyPort(legacySession.proxyPort),
+      targetUrl: normalizeImportedTargetUrl(legacySession.targetUrl)
+        || buildLegacyImportedTargetUrl(legacySession.proxyPath, legacySession.proxyPort),
     }];
   }
   return [];
@@ -549,6 +563,15 @@ function normalizeImportedProxyPort(value) {
   return Number.isInteger(parsed) ? parsed : null;
 }
 
+function buildLegacyImportedTargetUrl(proxyPath, proxyPort) {
+  const normalizedProxyPath = normalizeImportedProxyPath(proxyPath);
+  const normalizedProxyPort = normalizeImportedProxyPort(proxyPort);
+  if (!normalizedProxyPath || normalizedProxyPort === null) {
+    return '';
+  }
+  return `http://127.0.0.1:${normalizedProxyPort}${normalizedProxyPath}`;
+}
+
 function normalizeImportedTargetUrl(value) {
   const raw = String(value || '').trim();
   if (!raw) {
@@ -556,6 +579,18 @@ function normalizeImportedTargetUrl(value) {
   }
   try {
     return normalizeServiceProxyTargetUrl(raw);
+  } catch (error) {
+    return '';
+  }
+}
+
+function normalizeImportedExternalServiceUrl(value) {
+  const raw = String(value || '').trim();
+  if (!raw) {
+    return '';
+  }
+  try {
+    return normalizeExternalServiceUrl(raw);
   } catch (error) {
     return '';
   }

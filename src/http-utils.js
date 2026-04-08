@@ -123,8 +123,11 @@ function sendJson(res, statusCode, payload) {
 
 function sendHtml(res, statusCode, html) {
   res.writeHead(statusCode, {
+    'Cache-Control': 'no-store, no-cache, must-revalidate',
     'Content-Length': Buffer.byteLength(html),
     'Content-Type': 'text/html; charset=utf-8',
+    Expires: '0',
+    Pragma: 'no-cache',
   });
   res.end(html);
 }
@@ -163,8 +166,11 @@ function serveStaticFile(res, filePath) {
   const contentType = MIME_TYPES[extension] || 'application/octet-stream';
   const content = fs.readFileSync(filePath);
   res.writeHead(200, {
+    'Cache-Control': 'no-store, no-cache, must-revalidate',
     'Content-Length': content.length,
     'Content-Type': contentType,
+    Expires: '0',
+    Pragma: 'no-cache',
   });
   res.end(content);
   return true;

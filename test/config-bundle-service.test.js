@@ -22,9 +22,10 @@ test('normalizeBundle keeps imported roles and sessions in stable shape', () => 
       {
         cwd: '/Users/example/project',
         displayName: 'project-a',
+        externalServiceUrl: 'https://demo.example.com/app',
         serviceProxies: [
-          { proxyPath: '/hello', proxyPort: 9001 },
-          { proxyPath: '/world', proxyPort: 9002 },
+          { proxyPath: '/hello', targetUrl: 'http://127.0.0.1:9001/hello' },
+          { proxyPath: '/world', targetUrl: 'http://127.0.0.1:9002/world' },
         ],
         shell: '/bin/zsh',
         startupCommand: 'npm run dev',
@@ -42,10 +43,11 @@ test('normalizeBundle keeps imported roles and sessions in stable shape', () => 
   assert.equal(bundle.roles[0].key, 'developer');
   assert.equal(bundle.roles[0].label, '开发成员');
   assert.equal(bundle.sessions[0].displayName, 'project-a');
-  assert.equal(bundle.sessions[0].proxyPort, 9001);
+  assert.equal(bundle.sessions[0].externalServiceUrl, 'https://demo.example.com/app');
+  assert.equal(bundle.sessions[0].targetUrl, 'http://127.0.0.1:9001/hello');
   assert.deepEqual(bundle.sessions[0].serviceProxies, [
-    { proxyPath: '/hello', proxyPort: 9001 },
-    { proxyPath: '/world', proxyPort: 9002 },
+    { proxyPath: '/hello', targetUrl: 'http://127.0.0.1:9001/hello' },
+    { proxyPath: '/world', targetUrl: 'http://127.0.0.1:9002/world' },
   ]);
   assert.equal(bundle.settings.publicUrlPrefix, 'https://dev.example.com');
   assert.deepEqual(bundle.settings.serviceProxies, [
