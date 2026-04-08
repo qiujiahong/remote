@@ -1,6 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { collapseProxyBasePath, joinBasePath, matchesBasePathRoute, stripBasePath } = require('../src/http-utils');
+const {
+  collapseProxyBasePath,
+  injectHtmlBaseHref,
+  joinBasePath,
+  matchesBasePathRoute,
+  stripBasePath,
+} = require('../src/http-utils');
 
 test('joinBasePath prefixes application paths without duplicating slashes', () => {
   assert.equal(joinBasePath('/remote', '/api/me'), '/remote/api/me');
@@ -31,4 +37,26 @@ test('collapseProxyBasePath strips proxy prefixes from self-targeted base-path a
   assert.equal(collapseProxyBasePath('/remote/api/me', '/dagent', '/remote'), null);
   assert.equal(collapseProxyBasePath('/dagent/api/me', '/dagent', '/remote'), null);
   assert.equal(collapseProxyBasePath('/dagent-api/remote', '/dagent', '/remote'), null);
+});
+
+test('injectHtmlBaseHref adds a base tag so nested workspace routes resolve static assets under basePath', () => {
+  const html = [
+    '<!doctype html>',
+    '<html lang="zh-CN">',
+    '  <head>',
+    '    <meta charset="utf-8">',
+    '    <link rel="stylesheet" href="app.css">',
+    '  </head>',
+    '  <body>',
+    '    <img src="logo.svg" alt="RDA">',
+    '    <script src="app.js"></script>',
+    '  </body>',
+    '</html>',
+  ].join('\n');
+  const rendered = injectHtmlBaseHref(html, '/remote');
+
+  assert.match(rendered, /<base href="\/remote\/">/);
+  assert.ok(rendered.indexOf('<base href="/remote/">') < rendered.indexOf('<link rel="stylesheet" href="app.css">'));
+  assert.match(rendered, /<img src="logo\.svg" alt="RDA">/);
+  assert.match(rendered, /<script src="app\.js"><\/script>/);
 });

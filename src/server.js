@@ -16,6 +16,7 @@ const { TmuxAdapter } = require('./tmux-adapter');
 const {
   collapseProxyBasePath,
   getRequestContext,
+  injectHtmlBaseHref,
   joinBasePath,
   matchesBasePathRoute,
   normalizeClientPath,
@@ -23,6 +24,7 @@ const {
   readRequestBody,
   readJsonBody,
   sendError,
+  sendHtml,
   sendJson,
   sendNotFound,
   serializeCookie,
@@ -666,7 +668,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (isPageMethod && shouldServeClientApp(normalizedPath)) {
-      serveStaticFile(res, path.join(config.publicDir, 'index.html'));
+      serveClientApp(res);
       return;
     }
 
@@ -780,6 +782,12 @@ function shouldServeClientApp(urlPath) {
     return false;
   }
   return path.extname(urlPath) === '';
+}
+
+function serveClientApp(res) {
+  const indexPath = path.join(config.publicDir, 'index.html');
+  const html = fs.readFileSync(indexPath, 'utf8');
+  sendHtml(res, 200, injectHtmlBaseHref(html, config.basePath));
 }
 
 function runtimeStatus() {

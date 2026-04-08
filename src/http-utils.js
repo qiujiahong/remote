@@ -132,6 +132,26 @@ function sendHtml(res, statusCode, html) {
   res.end(html);
 }
 
+function injectHtmlBaseHref(html, basePath) {
+  const content = String(html || '');
+  const baseHref = joinBasePath(basePath, '/');
+  const baseTag = `\n    <base href="${escapeHtmlAttribute(baseHref)}">`;
+
+  if (content.includes('<base ')) {
+    return content.replace(/^[ \t]*<base\s[^>]*>\s*\n?/m, `${baseTag}\n`);
+  }
+
+  if (/<head\b[^>]*>/i.test(content)) {
+    return content.replace(/<head\b[^>]*>/i, (match) => `${match}${baseTag}`);
+  }
+
+  if (content.includes('</head>')) {
+    return content.replace('</head>', `    <base href="${escapeHtmlAttribute(baseHref)}">\n</head>`);
+  }
+
+  return `<base href="${escapeHtmlAttribute(baseHref)}">\n${content}`;
+}
+
 function sendNotFound(res) {
   sendJson(res, 404, { error: 'Not Found' });
 }
@@ -186,6 +206,14 @@ function joinBasePath(basePath, targetPath = '') {
   return normalizedBase ? `${normalizedBase}${normalizedTarget}` : normalizedTarget;
 }
 
+function escapeHtmlAttribute(value) {
+  return String(value || '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
+
 function stripBasePath(pathname, basePath) {
   const normalizedBase = String(basePath || '').replace(/\/+$/, '');
   if (!normalizedBase) {
@@ -228,6 +256,7 @@ function collapseProxyBasePath(pathname, proxyPath, basePath) {
 module.exports = {
   collapseProxyBasePath,
   getRequestContext,
+  injectHtmlBaseHref,
   joinBasePath,
   matchesBasePathRoute,
   normalizeClientPath,
